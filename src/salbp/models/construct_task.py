@@ -123,7 +123,7 @@ class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Soluti
         return self.inc
 
 
-class AppendNeighborhood(SupportsMoves[Solution, AppendMove]):
+class AppendNeighbourhood(SupportsMoves[Solution, AppendMove]):
     def __init__(self, problem: Problem) -> None:
         self.problem = problem
 
@@ -151,7 +151,7 @@ class AppendNeighborhood(SupportsMoves[Solution, AppendMove]):
 
 
 class Problem(
-    SupportsConstructionNeighbourhood[AppendNeighborhood],
+    SupportsConstructionNeighbourhood[AppendNeighbourhood],
     SupportsEmptySolution[Solution],
 ):
     def __init__(
@@ -161,11 +161,11 @@ class Problem(
         self.cycle = cycle
         self.times = times
         self.succ = succ
-        self.c_nbhood: AppendNeighborhood | None = None
+        self.c_nbhood: AppendNeighbourhood | None = None
 
-    def construction_neighbourhood(self) -> AppendNeighborhood:
+    def construction_neighbourhood(self) -> AppendNeighbourhood:
         if self.c_nbhood is None:
-            self.c_nbhood = AppendNeighborhood(self)
+            self.c_nbhood = AppendNeighbourhood(self)
         return self.c_nbhood
 
     @classmethod

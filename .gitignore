@@ -1,6 +1,9 @@
 # Ignore the dataset files for now
 instances/
 
+# Experiment output (experiments/run.py)
+results/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
