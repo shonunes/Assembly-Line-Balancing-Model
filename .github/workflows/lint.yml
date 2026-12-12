@@ -16,19 +16,31 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-
       - name: Install uv
         uses: astral-sh/setup-uv@v6
 
+      # Installs the interpreter pinned in .python-version (PyPy 3.11)
       - name: Install dependencies
         run: uv sync --locked
 
       - name: Run Ruff lint
-        run: uv run ruff check --output-format=github .
+        run: uv run --locked ruff check --output-format=github .
 
       - name: Check formatting
-        run: uv run ruff format --check .
+        run: uv run --locked ruff format --check .
+
+  mypy:
+    name: Mypy type check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      # mypy does not run on PyPy, so type-check in a throwaway CPython 3.11
+      # environment built from the same lock file (config in pyproject.toml).
+      - name: Run mypy
+        run: uv run --locked --isolated --python cpython@3.11 mypy

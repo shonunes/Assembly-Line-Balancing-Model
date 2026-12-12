@@ -22,7 +22,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
     def __init__(
         self,
         problem: Problem,
-        station_tasks: list[list[int]],
+        station_loads: list[list[int]],
         remaining_preds: list[int],
         remaining_times: list[int],
         ready_tasks: list[int],
@@ -30,8 +30,8 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
     ) -> None:
         self.problem = problem
 
-        # station_tasks[i] is the list of tasks assigned to station i
-        self.station_tasks = station_tasks
+        # station_loads[i] is the list of tasks assigned to station i
+        self.station_loads = station_loads
 
         # Number of remaining predecessors for each task
         self.remaining_preds = remaining_preds
@@ -46,7 +46,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
         self.lb = lb
 
     def __str__(self) -> str:
-        s = f"Station tasks: {self.station_tasks}"
+        s = f"Station tasks: {self.station_loads}"
         # s += f"\nRemaining task predecessors: {self.remaining_preds}"
         # s += f"\nRemaining station times: {self.remaining_times}"
         # s += f"\nReady tasks: {self.ready_tasks}"
@@ -55,7 +55,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
     def copy_solution(self) -> Self:
         return self.__class__(
             self.problem,
-            [list(tasks) for tasks in self.station_tasks],
+            [list(tasks) for tasks in self.station_loads],
             list(self.remaining_preds),
             list(self.remaining_times),
             list(self.ready_tasks),
@@ -67,7 +67,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
             self.ready_tasks
         ):  # Partial solution, not all tasks were assigned to a station
             return None
-        return len(self.station_tasks)
+        return len(self.station_loads)
 
     def lower_bound(self) -> float:
         return self.lb
@@ -76,7 +76,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
 class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Solution]):
     def __init__(self, task: int) -> None:
         self.task = task
-        self.inc = None
+        self.inc: float | None = None
 
     def __str__(self) -> str:
         if self.task == -1:
@@ -90,12 +90,12 @@ class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Soluti
             solution.lb += self.lower_bound_increment(solution)
 
             # Update solution
-            solution.station_tasks.append([])
+            solution.station_loads.append([])
             solution.remaining_times.append(problem.cycle)
             return solution
 
         # Update solution (lower bound increment is 0)
-        solution.station_tasks[-1].append(self.task)
+        solution.station_loads[-1].append(self.task)
         solution.remaining_times[-1] -= problem.times[self.task]
         solution.ready_tasks.remove(self.task)
         for suc in problem.succ[self.task]:
@@ -107,10 +107,10 @@ class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Soluti
         return solution
 
     def lower_bound_increment(self, solution: Solution) -> float:
-        if self.inc:
+        if self.inc is not None:
             return self.inc
 
-        if self.task != -1 or len(solution.station_tasks) == 0:
+        if self.task != -1 or len(solution.station_loads) == 0:
             return 0
 
         problem = solution.problem
@@ -127,14 +127,14 @@ class AppendNeighborhood(SupportsMoves[Solution, AppendMove]):
         if not solution.ready_tasks:
             return
 
-        if len(solution.station_tasks) == 0:
+        if len(solution.station_loads) == 0:
             yield AppendMove(-1)
             return
 
         assert solution.remaining_times
         station_time = solution.remaining_times[-1]
-        station_tasks = solution.station_tasks[-1]
-        last_task = -1 if len(station_tasks) == 0 else station_tasks[-1]
+        station_loads = solution.station_loads[-1]
+        last_task = -1 if len(station_loads) == 0 else station_loads[-1]
         n_moves = 0
         for task in solution.ready_tasks:
             if task >= last_task and self.problem.times[task] <= station_time:
@@ -156,7 +156,7 @@ class Problem(
         self.cycle = cycle
         self.times = times
         self.succ = succ
-        self.c_nbhood = None
+        self.c_nbhood: AppendNeighborhood | None = None
 
     def construction_neighbourhood(self) -> AppendNeighborhood:
         if self.c_nbhood is None:
@@ -182,7 +182,7 @@ class Problem(
             tag = line[1:-1].lower()
             if tag == "number of tasks":
                 n = int(f.readline())
-                successors: list[list[int]] = [[] for _ in range(n)]
+                successors = [[] for _ in range(n)]
             elif tag == "cycle time":
                 cycle = int(f.readline())
             elif tag == "task times":
@@ -209,25 +209,19 @@ class Problem(
         return Problem(cycle, tuple(times), tuple(tuple(succ) for succ in successors))
 
     def empty_solution(self) -> Solution:
-        station_tasks: list[list[int]] = []
-
         remaining_preds: list[int] = [0] * self.n
         for i in range(self.n):
             for j in self.succ[i]:
                 remaining_preds[j] += 1
 
-        remaining_times: list[int] = []
-
         ready_tasks = [i for i, n_preds in enumerate(remaining_preds) if n_preds == 0]
 
         lb = sum(self.times) / self.cycle
 
-        return Solution(
-            self, station_tasks, remaining_preds, remaining_times, ready_tasks, lb
-        )
+        return Solution(self, [], remaining_preds, [], ready_tasks, lb)
 
 
-def main():
+def main() -> None:
     logging.basicConfig(
         stream=sys.stderr, level="INFO", format="%(levelname)s;%(asctime)s;%(message)s"
     )
@@ -246,7 +240,7 @@ def main():
 
     import roar_net_api.algorithms as alg
 
-    beam_solution = alg.beam_search(problem, solution, bw=50)
+    beam_solution = alg.beam_search(problem, solution, bw=1000)
     print(beam_solution)
     print(beam_solution.objective_value())
 

@@ -4,3 +4,15 @@ repos:
     hooks:
       - id: ruff-check
       - id: ruff-format
+
+  # mypy cannot run on PyPy (the project interpreter), so run it through uv in a
+  # throwaway CPython 3.11 environment built from uv.lock. Config: [tool.mypy]
+  # in pyproject.toml. Needs `uv` on PATH.
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (strict, CPython 3.11)
+        entry: uv run --locked --isolated --python cpython@3.11 mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
