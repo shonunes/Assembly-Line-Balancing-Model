@@ -1,8 +1,13 @@
+"""Model A: task-by-task, station-oriented construction.
+
+A partial solution is a sequence of stations; the last one is open. A move
+either appends a ready task to the open station or opens a new station. The
+lower bound is the idle-time bound (sum of task times + idle time of closed
+stations) / cycle time.
+"""
+
 from __future__ import annotations
 
-import argparse
-import logging
-import sys
 from collections.abc import Iterable
 from typing import Self, TextIO
 
@@ -16,6 +21,11 @@ from roar_net_api.operations import (
     SupportsMoves,
     SupportsObjectiveValue,
 )
+
+from salbp.instance import Instance
+
+# Task value of the move that opens a new station
+OPEN_STATION = -1
 
 
 class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue):
@@ -46,11 +56,7 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
         self.lb = lb
 
     def __str__(self) -> str:
-        s = f"Station tasks: {self.station_loads}"
-        # s += f"\nRemaining task predecessors: {self.remaining_preds}"
-        # s += f"\nRemaining station times: {self.remaining_times}"
-        # s += f"\nReady tasks: {self.ready_tasks}"
-        return s
+        return f"Station loads: {self.station_loads}"
 
     def copy_solution(self) -> Self:
         return self.__class__(
@@ -63,9 +69,8 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
         )
 
     def objective_value(self) -> int | None:
-        if (
-            self.ready_tasks
-        ):  # Partial solution, not all tasks were assigned to a station
+        # Partial solution: not all tasks were assigned to a station
+        if self.ready_tasks:
             return None
         return len(self.station_loads)
 
@@ -79,13 +84,13 @@ class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Soluti
         self.inc: float | None = None
 
     def __str__(self) -> str:
-        if self.task == -1:
+        if self.task == OPEN_STATION:
             return "Add new station"
         return f"Append task {self.task}"
 
     def apply_move(self, solution: Solution) -> Solution:
         problem = solution.problem
-        if self.task == -1:  # Add new station
+        if self.task == OPEN_STATION:
             # Update lower bound
             solution.lb += self.lower_bound_increment(solution)
 
@@ -110,7 +115,7 @@ class AppendMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Soluti
         if self.inc is not None:
             return self.inc
 
-        if self.task != -1 or len(solution.station_loads) == 0:
+        if self.task != OPEN_STATION or len(solution.station_loads) == 0:
             return 0
 
         problem = solution.problem
@@ -128,7 +133,7 @@ class AppendNeighborhood(SupportsMoves[Solution, AppendMove]):
             return
 
         if len(solution.station_loads) == 0:
-            yield AppendMove(-1)
+            yield AppendMove(OPEN_STATION)
             return
 
         assert solution.remaining_times
@@ -142,7 +147,7 @@ class AppendNeighborhood(SupportsMoves[Solution, AppendMove]):
                 yield AppendMove(task)
 
         if n_moves == 0:
-            yield AppendMove(-1)
+            yield AppendMove(OPEN_STATION)
 
 
 class Problem(
@@ -165,48 +170,9 @@ class Problem(
 
     @classmethod
     def from_textio(cls, f: TextIO) -> Problem:
-        """
-        Create a problem instance from a text I/O source `f` in .alb format
-        See: https://assembly-line-balancing.de/wp-content/uploads/2017/01/format-ALB.pdf
-        """
-        readfile = True
-        n = -1
-        cycle = -1
-        times: list[int] = []
-        successors: list[list[int]] = []
-        while readfile:
-            line = f.readline().strip()
-            if line == "" or line[0] != "<":
-                continue
-
-            tag = line[1:-1].lower()
-            if tag == "number of tasks":
-                n = int(f.readline())
-                successors = [[] for _ in range(n)]
-            elif tag == "cycle time":
-                cycle = int(f.readline())
-            elif tag == "task times":
-                assert n != -1, "'number of tasks' tag not detected in the file"
-                for i in range(1, n + 1):
-                    idx, time = map(int, f.readline().split())
-                    assert idx == i
-                    assert time <= cycle, "task time greater than cycle time"
-                    times.append(time)
-            elif tag == "precedence relations":
-                assert n != -1, "'number of tasks' tag not detected in the file"
-                assert len(successors) == n, "successors list not initialised correctly"
-                line = f.readline().strip()
-                while line:
-                    pre, suc = map(int, line.split(","))
-                    successors[pre - 1].append(suc - 1)
-                    line = f.readline().strip()
-            elif tag == "end":
-                readfile = False
-
-        assert cycle != -1, "'cycle time' tag not detected in the file"
-        assert times, "'task times' tag not detected in the file"
-
-        return Problem(cycle, tuple(times), tuple(tuple(succ) for succ in successors))
+        """Read an `.alb` instance (see `Instance.from_textio`)."""
+        instance = Instance.from_textio(f)
+        return cls(instance.cycle, instance.times, instance.succ)
 
     def empty_solution(self) -> Solution:
         remaining_preds: list[int] = [0] * self.n
@@ -219,31 +185,3 @@ class Problem(
         lb = sum(self.times) / self.cycle
 
         return Solution(self, [], remaining_preds, [], ready_tasks, lb)
-
-
-def main() -> None:
-    logging.basicConfig(
-        stream=sys.stderr, level="INFO", format="%(levelname)s;%(asctime)s;%(message)s"
-    )
-
-    argparser = argparse.ArgumentParser(description="Solve SALBP-1 Instance")
-    argparser.add_argument(
-        "input_file", type=str, help="Path to the input instance file"
-    )
-    args = argparser.parse_args()
-
-    with open(args.input_file) as f:
-        problem = Problem.from_textio(f)
-
-    solution = problem.empty_solution()
-    print(solution)
-
-    import roar_net_api.algorithms as alg
-
-    beam_solution = alg.beam_search(problem, solution, bw=1000)
-    print(beam_solution)
-    print(beam_solution.objective_value())
-
-
-if __name__ == "__main__":
-    main()

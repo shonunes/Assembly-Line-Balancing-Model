@@ -12,15 +12,14 @@ dependencies = [
 ]
 
 [project.scripts]
-salbp1 = "salbp1:main"
+salbp1 = "salbp.main:main"
 
 [build-system]
 requires = ["setuptools>=80"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-package-dir = { "" = "src" }
-py-modules = ["salbp1"]
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 target-version = "py311"
