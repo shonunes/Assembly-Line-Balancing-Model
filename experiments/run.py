@@ -2,6 +2,9 @@
 
 Writes one JSON line per instance (to stdout, or appended to --out). Every
 solution is checked with `salbp.validate`; an infeasible one aborts the run.
+With --best FILE, the best solution found for each instance (fewest stations,
+over all runs that use the same file) is kept in FILE as JSON: instance name ->
+m, stations (1-based task numbers, as in the .alb files), config, seed, date.
 
 Algorithms:
     beam, greedy    shipped beam_search / greedy_construction on model A
@@ -26,6 +29,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import platform
 import random
@@ -149,6 +153,8 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
     errors = feasibility_errors(construct_task.Problem(*data), stations)
     assert not errors, (path, errors)
     record["m"] = m
+    # 1-based task numbers, as in the .alb files; only kept with --best
+    record["stations"] = [[j + 1 for j in tasks] for tasks in stations]
     record["time_s"] = round(elapsed, 6)
     record["python"] = f"{platform.python_implementation()} {platform.python_version()}"
     return record
@@ -156,6 +162,35 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
 
 def _solve_star(job: tuple[str, argparse.Namespace]) -> dict[str, Any]:
     return solve(*job)
+
+
+def update_best(
+    best: dict[str, dict[str, Any]],
+    record: dict[str, Any],
+    stations: list[list[int]],
+    args: argparse.Namespace,
+) -> bool:
+    """Keep `stations` if they beat the stored solution; return whether they did."""
+    old = best.get(record["instance"])
+    if old is not None and old["m"] <= record["m"]:
+        return False
+    best[record["instance"]] = {
+        "m": record["m"],
+        "stations": stations,
+        "path": record["path"],
+        "config": record["config"],
+        "seed": args.seed,
+        "date": datetime.date.today().isoformat(),
+    }
+    return True
+
+
+def write_best(path: Path, best: dict[str, dict[str, Any]]) -> None:
+    # Write to a temporary file first, so an interrupted run cannot corrupt it
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(best, f, indent=1, sort_keys=True)
+    tmp.replace(path)
 
 
 def main() -> None:
@@ -203,20 +238,37 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0, help="random seed")
     parser.add_argument("--jobs", type=int, default=1, help="parallel processes")
     parser.add_argument("--out", type=Path, help="append JSON lines to this file")
+    parser.add_argument(
+        "--best",
+        type=Path,
+        help="keep the best solution of each instance in this JSON file",
+    )
     args = parser.parse_args()
 
+    best: dict[str, dict[str, Any]] = {}
+    if args.best and args.best.exists():
+        with open(args.best) as f:
+            best = json.load(f)
+
+    def emit(record: dict[str, Any]) -> None:
+        stations = record.pop("stations")
+        print(json.dumps(record), file=out, flush=True)
+        if args.best and update_best(best, record, stations, args):
+            write_best(args.best, best)
+
     jobs = [(path, args) for path in args.instances]
-    if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
+    for path in (args.out, args.best):
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
     out = open(args.out, "a") if args.out else sys.stdout
     try:
         if args.jobs > 1:
             with Pool(args.jobs) as pool:
                 for record in pool.imap(_solve_star, jobs):
-                    print(json.dumps(record), file=out, flush=True)
+                    emit(record)
         else:
             for job in jobs:
-                print(json.dumps(_solve_star(job)), file=out, flush=True)
+                emit(_solve_star(job))
     finally:
         if out is not sys.stdout:
             out.close()
