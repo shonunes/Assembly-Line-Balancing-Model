@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Protocol
 
-from salbp.models.construct_task import Problem
+
+class InstanceData(Protocol):
+    """The instance data every model's problem class provides."""
+
+    @property
+    def n(self) -> int: ...
+    @property
+    def cycle(self) -> int: ...
+    @property
+    def times(self) -> Sequence[int]: ...
+    @property
+    def succ(self) -> Sequence[Sequence[int]]: ...
 
 
 def feasibility_errors(
-    problem: Problem, stations: Sequence[Sequence[int]]
+    problem: InstanceData, stations: Sequence[Sequence[int]]
 ) -> list[str]:
     """Return a list of violated constraints (empty if the solution is feasible)."""
     errors: list[str] = []

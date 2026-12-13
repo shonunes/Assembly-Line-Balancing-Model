@@ -23,6 +23,8 @@ where = ["src"]
 
 [tool.ruff]
 target-version = "py311"
+# Course-provided modules (C. M. Fonseca), kept exactly as provided
+extend-exclude = ["src/salbp/hm_solvers.py", "src/salbp/rswor.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
@@ -32,6 +34,12 @@ select = ["E", "F", "I", "UP"]
 python_version = "3.11"
 strict = true
 files = ["src", "experiments"]
+
+[[tool.mypy.overrides]]
+# Course-provided module (C. M. Fonseca), kept exactly as provided and untyped;
+# rswor.py, the one the models use, is typed through rswor.pyi instead
+module = ["salbp.hm_solvers"]
+ignore_errors = true
 
 [[tool.mypy.overrides]]
 # only needed by experiments/summarize.py, via `uv run --with openpyxl`

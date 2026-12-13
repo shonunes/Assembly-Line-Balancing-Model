@@ -13,6 +13,8 @@ LB == UB when the optimum is proven):
     =Opt        m equals a proven optimum (out of the instances with one)
     <=UB, <UB   m at or below the best known solution / strictly better
     m-UB, m-LB  average and maximum deviation in stations
+    dm avg      stations removed by local search (init_m - m); "-" for
+                constructive configurations
 Without --bounds only LB1 = ceil(sum(t) / c) is used as the reference.
 """
 
@@ -77,25 +79,31 @@ def main() -> None:
         with open(path) as f:
             for line in f:
                 r = json.loads(line)
-                groups[(r["n"], r["alg"], r["bw"], r["python"])].append(r)
+                # Lines written before the runner had "config" are beam runs
+                label = r.get("config") or f"{r['alg']} bw={r['bw']}"
+                groups[(r["n"], label, r["python"])].append(r)
 
     if bounds:
         print(
-            "| n | alg | bw | python | inst | =Opt | <=UB | <UB | m-UB avg | m-UB max "
-            "| m-LB avg | m-LB max | time avg | time total |"
+            "| n | config | python | inst | =Opt | <=UB | <UB | m-UB avg | m-UB max "
+            "| m-LB avg | m-LB max | dm avg | time avg | time total |"
         )
         print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     else:
         print(
-            "| n | alg | bw | python | inst | =LB1 | m-LB1 avg | m-LB1 max "
-            "| time avg | time total |"
+            "| n | config | python | inst | =LB1 | m-LB1 avg | m-LB1 max "
+            "| dm avg | time avg | time total |"
         )
         print("|---|---|---|---|---|---|---|---|---|---|")
 
-    for (n, alg, bw, python), runs in sorted(groups.items()):
+    for (n, label, python), runs in sorted(groups.items()):
         times = [r["time_s"] for r in runs]
         timing = f"{mean(times) * 1000:.1f} ms | {sum(times):.1f} s"
-        config = f"| {n} | {alg} | {bw} | {python} | {len(runs)}"
+        if "init_m" in runs[0]:
+            timing = f"{mean(r['init_m'] - r['m'] for r in runs):.3f} | {timing}"
+        else:
+            timing = f"- | {timing}"
+        config = f"| {n} | {label} | {python} | {len(runs)}"
         if bounds:
             missing = [r["instance"] for r in runs if r["instance"] not in bounds]
             assert not missing, f"no reference bounds for {missing[:5]}"
