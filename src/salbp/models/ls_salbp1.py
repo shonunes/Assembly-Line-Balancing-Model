@@ -291,24 +291,12 @@ class Problem(
     SupportsHeuristicSolution[Solution],
 ):
     def __init__(
-        self,
-        cycle: int,
-        times: tuple[int, ...],
-        succ: tuple[tuple[int, ...], ...],
-        rule: str = "T*0.2+LP",
-        direction: str = "best",
+        self, cycle: int, times: tuple[int, ...], succ: tuple[tuple[int, ...], ...]
     ) -> None:
         self.n = len(times)
         self.cycle = cycle
         self.times = times
         self.succ = succ
-        # Priority rule and direction of heuristic_solution (see salbp.rules);
-        # the default is the best composite rule of Otto & Otto (2014)
-        rules.check_rule(rule)
-        if direction not in rules.DIRECTIONS:
-            raise ValueError(f"unknown direction {direction!r}")
-        self.rule = rule
-        self.direction = direction
         pred: list[list[int]] = [[] for _ in range(self.n)]
         for i, succs in enumerate(succ):
             for j in succs:
@@ -347,12 +335,11 @@ class Problem(
         )
 
     def heuristic_solution(self) -> Solution:
-        """Solution of the priority rule `rule` in `direction`, e.g. as a start
-        for local search."""
+        """Solution of the priority rule {T, LP, 1/5} of Otto & Otto (2014), the
+        better of forward and backward (see salbp.rules); a start for local
+        search."""
         return self.solution_from_stations(
-            rules.heuristic_stations(
-                self.rule, self.direction, self.cycle, self.times, self.succ
-            )
+            rules.heuristic_stations(self.cycle, self.times, self.succ)
         )
 
     def random_solution(self) -> Solution:

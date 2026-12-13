@@ -11,15 +11,14 @@ Algorithms:
                     (task-by-task construction, --model A) or model B (one
                     maximal station load per move, --model B; greedy is
                     Hoffmann's heuristic, the same result as beam with bw=1)
-    heuristic       Problem.heuristic_solution() of model A: priority rule
-                    --rule (e.g. TdL, T*0.2+LP) in --direction forward,
-                    backward or best (Otto & Otto 2014)
     ig              course-provided iterated greedy (hm_solvers) on model B:
                     destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
-                    first_improvement, rls and sa, from a model A beam solution
-                    (--init beam --init-bw N), a random one (--init random) or
-                    model C's heuristic_solution (--init heuristic, --rule, --direction)
+                    first_improvement, rls and sa, from a beam solution of model A
+                    or B (--init beam --init-bw N --init-model A|B; model B with
+                    bw=1 is Hoffmann's heuristic), a random one (--init random) or
+                    model C's heuristic_solution (--init heuristic: priority rule
+                    {T, LP, 1/5} of Otto & Otto 2014, best of forward and backward)
 
 Examples:
     uv run python experiments/run.py instances/SALBP_otto/small/*.alb \
@@ -45,14 +44,13 @@ from typing import Any
 
 import roar_net_api.algorithms as alg
 
-from salbp import hm_solvers, rules
+from salbp import hm_solvers
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
 
 CONSTRUCTION = ("beam", "greedy")
 RUIN_RECREATE = ("ig",)
-HEURISTIC = ("heuristic",)
 LOCAL_SEARCH = ("bi", "fi", "rls", "sa")
 
 
@@ -60,8 +58,6 @@ def config(args: argparse.Namespace) -> str:
     """Label of the configuration (one table row in summarize.py)."""
     if args.alg == "ig":
         return f"ig model=B iters={args.iters} frac={args.frac}"
-    if args.alg == "heuristic":
-        return f"heuristic rule={args.rule} dir={args.direction}"
     if args.alg in CONSTRUCTION:
         label = "beam" if args.alg == "beam" else "greedy"
         if args.model == "B":
@@ -70,9 +66,10 @@ def config(args: argparse.Namespace) -> str:
             label += f" bw={args.bw}"
         return label
     if args.init == "beam":
-        init = f"beam{args.init_bw}"
+        model = "B" if args.init_model == "B" else ""
+        init = f"beam{model}{args.init_bw}"
     elif args.init == "heuristic":
-        init = f"heuristic({args.rule},{args.direction})"
+        init = "heuristic"
     else:
         init = "random"
     label = f"{args.alg} init={init}"
@@ -99,15 +96,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         "config": config(args),
     }
 
-    if args.alg == "heuristic":
-        problem_h = construct_task.Problem(*data, args.rule, args.direction)
-        start = time.perf_counter()
-        built_h = problem_h.heuristic_solution()
-        elapsed = time.perf_counter() - start
-        stations = built_h.station_loads
-        m = built_h.objective_value()
-        record.update(model="A", rule=args.rule, direction=args.direction)
-    elif args.alg == "ig":
+    if args.alg == "ig":
         if args.model != "B":
             raise ValueError("--alg ig needs --model B (window destruction)")
         problem_ig = construct_load.Problem(*data)
@@ -140,9 +129,17 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         m = built_a.objective_value()
         record["model"] = "A"
     else:
-        problem = ls_salbp1.Problem(*data, args.rule, args.direction)
+        problem = ls_salbp1.Problem(*data)
         start = time.perf_counter()
-        if args.init == "beam":
+        if args.init == "beam" and args.init_model == "B":
+            problem_b = construct_load.Problem(*data)
+            if args.init_bw == 1:
+                # Same solution as the beam with bw=1, without its copies
+                start_b = alg.greedy_construction(problem_b)
+            else:
+                start_b = alg.beam_search(problem_b, bw=args.init_bw)
+            solution = problem.solution_from_stations(start_b.station_loads)
+        elif args.init == "beam":
             beam = alg.beam_search(construct_task.Problem(*data), bw=args.init_bw)
             solution = problem.solution_from_stations(beam.station_loads)
         elif args.init == "heuristic":
@@ -220,7 +217,7 @@ def main() -> None:
     parser.add_argument("instances", nargs="+", help=".alb instance files")
     parser.add_argument(
         "--alg",
-        choices=[*CONSTRUCTION, *HEURISTIC, *RUIN_RECREATE, *LOCAL_SEARCH],
+        choices=[*CONSTRUCTION, *RUIN_RECREATE, *LOCAL_SEARCH],
         default="beam",
     )
     parser.add_argument("--bw", type=int, default=10, help="beam width (beam)")
@@ -234,18 +231,6 @@ def main() -> None:
         "--iters", type=int, default=100, help="iterated greedy iterations (ig)"
     )
     parser.add_argument(
-        "--rule",
-        default="T*0.2+LP",
-        help="priority rule of heuristic_solution: one of "
-        f"{', '.join(rules.ELEMENTARY)} or X*w+Y (heuristic, --init heuristic)",
-    )
-    parser.add_argument(
-        "--direction",
-        choices=rules.DIRECTIONS,
-        default="best",
-        help="direction of heuristic_solution",
-    )
-    parser.add_argument(
         "--frac",
         type=float,
         default=0.5,
@@ -255,8 +240,14 @@ def main() -> None:
         "--init",
         choices=["beam", "random", "heuristic"],
         default="beam",
-        help="start of the local search: model A beam, random construction or "
-        "model C's priority-rule heuristic_solution",
+        help="start of the local search: beam of model A or B (--init-model), "
+        "random construction or model C's priority-rule heuristic_solution",
+    )
+    parser.add_argument(
+        "--init-model",
+        choices=["A", "B"],
+        default="A",
+        help="model of the beam start (--init beam); B with --init-bw 1 is Hoffmann",
     )
     parser.add_argument(
         "--init-bw", type=int, default=1, help="beam width of the start (--init beam)"
@@ -279,7 +270,6 @@ def main() -> None:
         help="keep the best solution of each instance in this JSON file",
     )
     args = parser.parse_args()
-    rules.check_rule(args.rule)
 
     best: dict[str, dict[str, Any]] = {}
     if args.best and args.best.exists():
