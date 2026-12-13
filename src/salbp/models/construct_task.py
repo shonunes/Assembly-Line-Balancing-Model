@@ -24,12 +24,14 @@ from roar_net_api.operations import (
     SupportsConstructionNeighbourhood,
     SupportsCopySolution,
     SupportsEmptySolution,
+    SupportsHeuristicSolution,
     SupportsLowerBound,
     SupportsLowerBoundIncrement,
     SupportsMoves,
     SupportsObjectiveValue,
 )
 
+from salbp import rules
 from salbp.instance import Instance
 
 # Task value of the move that opens a new station
@@ -159,14 +161,27 @@ class AppendNeighbourhood(SupportsMoves[Solution, AppendMove]):
 class Problem(
     SupportsConstructionNeighbourhood[AppendNeighbourhood],
     SupportsEmptySolution[Solution],
+    SupportsHeuristicSolution[Solution],
 ):
     def __init__(
-        self, cycle: int, times: tuple[int, ...], succ: tuple[tuple[int, ...], ...]
+        self,
+        cycle: int,
+        times: tuple[int, ...],
+        succ: tuple[tuple[int, ...], ...],
+        rule: str = "T*0.2+LP",
+        direction: str = "best",
     ) -> None:
         self.n = len(times)
         self.cycle = cycle
         self.times = times
         self.succ = succ
+        # Priority rule and direction of heuristic_solution (see salbp.rules);
+        # the default is the best composite rule of Otto & Otto (2014)
+        rules.check_rule(rule)
+        if direction not in rules.DIRECTIONS:
+            raise ValueError(f"unknown direction {direction!r}")
+        self.rule = rule
+        self.direction = direction
         self.c_nbhood: AppendNeighbourhood | None = None
 
     def construction_neighbourhood(self) -> AppendNeighbourhood:
@@ -188,3 +203,17 @@ class Problem(
         ready = [j for j in range(self.n) if remaining_preds[j] == 0]
         lb = sum(self.times) / self.cycle
         return Solution(self, [], remaining_preds, [], ready, lb)
+
+    def heuristic_solution(self) -> Solution:
+        """Complete solution of the priority rule `rule` in `direction`."""
+        stations = rules.heuristic_stations(
+            self.rule, self.direction, self.cycle, self.times, self.succ
+        )
+        solution = self.empty_solution()
+        for tasks in stations:
+            solution = AppendMove(OPEN_STATION).apply_move(solution)
+            # Increasing index order: in-station predecessors come first
+            for j in tasks:
+                solution = AppendMove(j).apply_move(solution)
+        assert solution.objective_value() == len(stations)
+        return solution

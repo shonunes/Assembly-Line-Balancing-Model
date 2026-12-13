@@ -3,11 +3,13 @@
 Runs one example of each model with the algorithms it targets, checks every
 solution and prints the number of stations found by each:
 
-- model A (task-by-task construction): greedy construction and beam search;
+- model A (task-by-task construction): greedy construction, beam search and
+  its heuristic solution (priority rule, Otto & Otto 2014);
 - model B (station-load construction): greedy construction,
   beam search, and iterated greedy with window destruction;
-- model C (shift/swap local search, from its own random solution): best and
-  first improvement, randomised local search and simulated annealing.
+- model C (shift/swap local search): its random and heuristic solutions, then,
+  from the random one, best and first improvement, randomised local search and
+  simulated annealing.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from collections.abc import Sequence
 
 import roar_net_api.algorithms as alg
 
-from salbp import hm_solvers
+from salbp import hm_solvers, rules
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import InstanceData, feasibility_errors
@@ -66,6 +68,17 @@ def main(argv: list[str] | None = None) -> None:
         default=0.05,
         help="sa initial temperature as a fraction of cycle**2",
     )
+    argparser.add_argument(
+        "--rule",
+        default="T*0.2+LP",
+        help=f"priority rule: one of {', '.join(rules.ELEMENTARY)} or X*w+Y",
+    )
+    argparser.add_argument(
+        "--direction",
+        choices=rules.DIRECTIONS,
+        default="best",
+        help="direction of the priority rule",
+    )
     argparser.add_argument("--seed", type=int, default=0, help="random seed")
     args = argparser.parse_args(argv)
 
@@ -80,7 +93,7 @@ def main(argv: list[str] | None = None) -> None:
         if not best or len(stations) < len(best):
             best = stations
 
-    problem_a = construct_task.Problem(*data)
+    problem_a = construct_task.Problem(*data, args.rule, args.direction)
     start = time.perf_counter()
     greedy_a = alg.greedy_construction(problem_a)
     report(problem_a, "model A greedy", greedy_a.station_loads, start)
@@ -89,6 +102,11 @@ def main(argv: list[str] | None = None) -> None:
     beam_a = alg.beam_search(problem_a, bw=args.bw)
     report(problem_a, f"model A beam bw={args.bw}", beam_a.station_loads, start)
     keep(beam_a.station_loads)
+    start = time.perf_counter()
+    heuristic_a = problem_a.heuristic_solution()
+    label = f"model A heuristic rule={args.rule} dir={args.direction}"
+    report(problem_a, label, heuristic_a.station_loads, start)
+    keep(heuristic_a.station_loads)
 
     problem_b = construct_load.Problem(*data)
     start = time.perf_counter()
@@ -105,9 +123,13 @@ def main(argv: list[str] | None = None) -> None:
     report(problem_b, label, ig_b.station_loads, start)
     keep(ig_b.station_loads)
 
-    problem_c = ls_salbp1.Problem(*data)
+    problem_c = ls_salbp1.Problem(*data, args.rule, args.direction)
     start_c = problem_c.random_solution()
     print(f"model C random start: m = {len(start_c.loads)}")
+    start = time.perf_counter()
+    heuristic_c = problem_c.heuristic_solution()
+    report(problem_c, "model C heuristic start", heuristic_c.stations(), start)
+    keep(heuristic_c.stations())
     for name in ("bi", "fi", "rls", "sa"):
         solution = start_c.copy_solution()
         start = time.perf_counter()

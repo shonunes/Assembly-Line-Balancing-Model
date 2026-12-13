@@ -28,6 +28,7 @@ from typing import Self, TextIO
 from roar_net_api.operations import (
     SupportsApplyMove,
     SupportsCopySolution,
+    SupportsHeuristicSolution,
     SupportsLocalNeighbourhood,
     SupportsMoves,
     SupportsObjectiveValue,
@@ -36,6 +37,7 @@ from roar_net_api.operations import (
     SupportsRandomSolution,
 )
 
+from salbp import rules
 from salbp.instance import Instance
 from salbp.rswor import sparse_fisher_yates_iter
 
@@ -286,14 +288,27 @@ class ShiftSwapNeighbourhood(
 class Problem(
     SupportsLocalNeighbourhood[ShiftSwapNeighbourhood],
     SupportsRandomSolution[Solution],
+    SupportsHeuristicSolution[Solution],
 ):
     def __init__(
-        self, cycle: int, times: tuple[int, ...], succ: tuple[tuple[int, ...], ...]
+        self,
+        cycle: int,
+        times: tuple[int, ...],
+        succ: tuple[tuple[int, ...], ...],
+        rule: str = "T*0.2+LP",
+        direction: str = "best",
     ) -> None:
         self.n = len(times)
         self.cycle = cycle
         self.times = times
         self.succ = succ
+        # Priority rule and direction of heuristic_solution (see salbp.rules);
+        # the default is the best composite rule of Otto & Otto (2014)
+        rules.check_rule(rule)
+        if direction not in rules.DIRECTIONS:
+            raise ValueError(f"unknown direction {direction!r}")
+        self.rule = rule
+        self.direction = direction
         pred: list[list[int]] = [[] for _ in range(self.n)]
         for i, succs in enumerate(succ):
             for j in succs:
@@ -329,6 +344,15 @@ class Problem(
         counts = [len(tasks) for tasks in stations]
         return Solution(
             self, station_of, loads, counts, sum(load * load for load in loads)
+        )
+
+    def heuristic_solution(self) -> Solution:
+        """Solution of the priority rule `rule` in `direction`, e.g. as a start
+        for local search."""
+        return self.solution_from_stations(
+            rules.heuristic_stations(
+                self.rule, self.direction, self.cycle, self.times, self.succ
+            )
         )
 
     def random_solution(self) -> Solution:
