@@ -4,7 +4,10 @@ Writes one JSON line per instance (to stdout, or appended to --out). Every
 solution is checked with `salbp.validate`; an infeasible one aborts the run.
 
 Algorithms:
-    beam            model A (task-by-task construction), shipped beam_search
+    beam, greedy    shipped beam_search / greedy_construction on model A
+                    (task-by-task construction, --model A) or model B (one
+                    maximal station load per move, --model B; greedy is
+                    Hoffmann's heuristic, the same result as beam with bw=1)
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
                     first_improvement, rls and sa, from a model A beam solution
                     (--init beam --init-bw N) or a random one (--init random)
@@ -12,6 +15,8 @@ Algorithms:
 Examples:
     uv run python experiments/run.py instances/SALBP_otto/small/*.alb \
         --alg beam --bw 10 --jobs 4 --out results/otto20-beam10.jsonl
+    uv run python experiments/run.py instances/SALBP_otto/small/*.alb \
+        --alg beam --model B --bw 10 --jobs 4 --out results/otto20-beamB10.jsonl
     uv run python experiments/run.py instances/SALBP_otto/small/*.alb \
         --alg sa --init beam --init-bw 1 --budget 1 --temp-scale 0.05 --seed 1
 """
@@ -31,16 +36,22 @@ from typing import Any
 import roar_net_api.algorithms as alg
 
 from salbp.instance import Instance
-from salbp.models import construct_task, ls_salbp1
+from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
 
+CONSTRUCTION = ("beam", "greedy")
 LOCAL_SEARCH = ("bi", "fi", "rls", "sa")
 
 
 def config(args: argparse.Namespace) -> str:
     """Label of the configuration (one table row in summarize.py)."""
-    if args.alg == "beam":
-        return f"beam bw={args.bw}"
+    if args.alg in CONSTRUCTION:
+        label = "beam" if args.alg == "beam" else "greedy"
+        if args.model == "B":
+            label += " model=B"
+        if args.alg == "beam":
+            label += f" bw={args.bw}"
+        return label
     init = f"beam{args.init_bw}" if args.init == "beam" else "random"
     label = f"{args.alg} init={init}"
     if args.alg in ("rls", "sa"):
@@ -66,14 +77,28 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         "config": config(args),
     }
 
-    if args.alg == "beam":
+    if args.alg in CONSTRUCTION and args.model == "B":
+        problem_b = construct_load.Problem(*data)
+        start = time.perf_counter()
+        if args.alg == "greedy":
+            built_b = alg.greedy_construction(problem_b)
+        else:
+            built_b = alg.beam_search(problem_b, bw=args.bw)
+        elapsed = time.perf_counter() - start
+        stations = built_b.station_loads
+        m = built_b.objective_value()
+        record["model"] = "B"
+    elif args.alg in CONSTRUCTION:
         problem_a = construct_task.Problem(*data)
         start = time.perf_counter()
-        beam = alg.beam_search(problem_a, bw=args.bw)
+        if args.alg == "greedy":
+            built_a = alg.greedy_construction(problem_a)
+        else:
+            built_a = alg.beam_search(problem_a, bw=args.bw)
         elapsed = time.perf_counter() - start
-        stations = beam.station_loads
-        m = beam.objective_value()
-        record["bw"] = args.bw
+        stations = built_a.station_loads
+        m = built_a.objective_value()
+        record["model"] = "A"
     else:
         problem = ls_salbp1.Problem(*data)
         start = time.perf_counter()
@@ -103,6 +128,8 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         assert m <= init_m, (path, m, init_m)
         record["init_m"] = init_m
 
+    if args.alg == "beam":
+        record["bw"] = args.bw
     errors = feasibility_errors(construct_task.Problem(*data), stations)
     assert not errors, (path, errors)
     record["m"] = m
@@ -118,8 +145,14 @@ def _solve_star(job: tuple[str, argparse.Namespace]) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("instances", nargs="+", help=".alb instance files")
-    parser.add_argument("--alg", choices=["beam", *LOCAL_SEARCH], default="beam")
+    parser.add_argument("--alg", choices=[*CONSTRUCTION, *LOCAL_SEARCH], default="beam")
     parser.add_argument("--bw", type=int, default=10, help="beam width (beam)")
+    parser.add_argument(
+        "--model",
+        choices=["A", "B"],
+        default="A",
+        help="model of --alg beam/greedy: A task by task, B station loads",
+    )
     parser.add_argument(
         "--init",
         choices=["beam", "random"],

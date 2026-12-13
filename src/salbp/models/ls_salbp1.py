@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import random
 from bisect import bisect_right
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import accumulate
 from typing import Self
 
@@ -223,7 +223,7 @@ class ShiftSwapNeighbourhood(
         lo2, hi2 = solution.station_range(task2)
         return lo2 <= a <= hi2
 
-    def moves(self, solution: Solution) -> Iterator[Move]:
+    def moves(self, solution: Solution) -> Iterable[Move]:
         assert self.problem == solution.problem
         problem, station_of, loads = self.problem, solution.station_of, solution.loads
         n, cycle, times = problem.n, problem.cycle, problem.times
@@ -243,7 +243,7 @@ class ShiftSwapNeighbourhood(
                 ):
                     yield SwapMove(task1, task2)
 
-    def random_moves_without_replacement(self, solution: Solution) -> Iterator[Move]:
+    def random_moves_without_replacement(self, solution: Solution) -> Iterable[Move]:
         """Each draw picks shifts or swaps with probability 1/2 (or whichever is
         left). Each type's valid moves come in uniformly random order.
         """
