@@ -20,7 +20,9 @@ rounding errors.
 from __future__ import annotations
 
 import random
+from bisect import bisect_right
 from collections.abc import Iterator, Sequence
+from itertools import accumulate
 from typing import Self
 
 from roar_net_api.operations import (
@@ -180,23 +182,37 @@ class ShiftSwapNeighbourhood(
     def __init__(self, problem: Problem) -> None:
         self.problem = problem
 
+    def _shift_fits(self, solution: Solution) -> list[int]:
+        """fits[k]: number of tasks (a prefix of `by_time`) that fit in station k."""
+        problem = self.problem
+        return [
+            bisect_right(problem.sorted_times, problem.cycle - load)
+            for load in solution.loads
+        ]
+
+    def _swap_partners(self, solution: Solution) -> list[int]:
+        """partners[p]: number of capacity-feasible heavier partners of the task
+        at position p of `by_time` (the positions p+1 .. p+partners[p])."""
+        problem, station_of, loads = self.problem, solution.station_of, solution.loads
+        sorted_times, cycle = problem.sorted_times, problem.cycle
+        partners: list[int] = []
+        for p, task in enumerate(problem.by_time):
+            limit = sorted_times[p] + cycle - loads[station_of[task]]
+            partners.append(bisect_right(sorted_times, limit) - p - 1)
+        return partners
+
     def _can_shift(self, solution: Solution, task: int, station: int) -> bool:
-        """Whether moving `task` to `station` keeps the solution feasible."""
+        """Whether a capacity-feasible shift is a valid move."""
         if station == solution.station_of[task]:
-            return False
-        if solution.loads[station] + self.problem.times[task] > self.problem.cycle:
             return False
         lo, hi = solution.station_range(task)
         return lo <= station <= hi
 
     def _can_swap(self, solution: Solution, task1: int, task2: int) -> bool:
-        """Whether exchanging `task1` < `task2` keeps the solution feasible."""
-        problem, station_of, loads = self.problem, solution.station_of, solution.loads
+        """Whether a capacity-feasible swap of `task1` < `task2` is a valid move."""
+        problem, station_of = self.problem, solution.station_of
         a, b = station_of[task1], station_of[task2]
         if a == b:
-            return False
-        d = problem.times[task2] - problem.times[task1]
-        if loads[a] + d > problem.cycle or loads[b] - d > problem.cycle:
             return False
         # Tasks are topologically numbered, so only task2 can succeed task1
         if task2 in problem.succ[task1]:
@@ -209,22 +225,27 @@ class ShiftSwapNeighbourhood(
 
     def moves(self, solution: Solution) -> Iterator[Move]:
         assert self.problem == solution.problem
-        n, m = self.problem.n, len(solution.loads)
+        problem, station_of, loads = self.problem, solution.station_of, solution.loads
+        n, cycle, times = problem.n, problem.cycle, problem.times
         for task in range(n):
-            for station in range(m):
-                if self._can_shift(solution, task, station):
+            room = cycle - times[task]
+            for station in range(len(loads)):
+                if loads[station] <= room and self._can_shift(solution, task, station):
                     yield ShiftMove(task, station)
         for task1 in range(n):
+            load1 = loads[station_of[task1]]
             for task2 in range(task1 + 1, n):
-                if self._can_swap(solution, task1, task2):
+                d = times[task2] - times[task1]
+                if (
+                    load1 + d <= cycle
+                    and loads[station_of[task2]] - d <= cycle
+                    and self._can_swap(solution, task1, task2)
+                ):
                     yield SwapMove(task1, task2)
 
     def random_moves_without_replacement(self, solution: Solution) -> Iterator[Move]:
         """Each draw picks shifts or swaps with probability 1/2 (or whichever is
-        left). Within a type, one sparse Fisher-Yates sampler (`rswor`) draws
-        candidates from the whole product space, (task, station) pairs for
-        shifts and (task, task) pairs for swaps, and invalid ones are skipped.
-        Each type's valid moves therefore come in uniformly random order.
+        left). Each type's valid moves come in uniformly random order.
         """
         assert self.problem == solution.problem
         streams = [self._random_shifts(solution), self._random_swaps(solution)]
@@ -237,18 +258,27 @@ class ShiftSwapNeighbourhood(
                 yield move
 
     def _random_shifts(self, solution: Solution) -> Iterator[Move]:
-        m = len(solution.loads)
-        for i in sparse_fisher_yates_iter(self.problem.n * m):
-            task, station = divmod(i, m)
+        # Candidate i is decoded with the prefix sums of fits
+        fits = self._shift_fits(solution)
+        ends = list(accumulate(fits))
+        for i in sparse_fisher_yates_iter(ends[-1]):
+            station = bisect_right(ends, i)
+            task = self.problem.by_time[i - ends[station] + fits[station]]
             if self._can_shift(solution, task, station):
                 yield ShiftMove(task, station)
 
     def _random_swaps(self, solution: Solution) -> Iterator[Move]:
-        n = self.problem.n
-        for i in sparse_fisher_yates_iter(n * n):
-            task1, task2 = divmod(i, n)
-            # Each pair once, as (smaller, larger)
-            if task1 < task2 and self._can_swap(solution, task1, task2):
+        # Candidate i is decoded with the prefix sums of partners
+        by_time = self.problem.by_time
+        partners = self._swap_partners(solution)
+        ends = list(accumulate(partners))
+        for i in sparse_fisher_yates_iter(ends[-1]):
+            p = bisect_right(ends, i)
+            q = p + 1 + i - ends[p] + partners[p]
+            task1, task2 = by_time[p], by_time[q]
+            if task1 > task2:
+                task1, task2 = task2, task1
+            if self._can_swap(solution, task1, task2):
                 yield SwapMove(task1, task2)
 
 
@@ -270,6 +300,9 @@ class Problem(
         self.pred = tuple(tuple(p) for p in pred)
         # Weight of one station in the objective; exceeds any sum of squared loads
         self.K = cycle * sum(times) + 1
+        # Tasks sorted by (time, index), to sample only moves that fit in capacity
+        self.by_time = tuple(sorted(range(self.n), key=lambda j: (times[j], j)))
+        self.sorted_times = tuple(times[j] for j in self.by_time)
         self.l_nbhood: ShiftSwapNeighbourhood | None = None
 
     def local_neighbourhood(self) -> ShiftSwapNeighbourhood:
