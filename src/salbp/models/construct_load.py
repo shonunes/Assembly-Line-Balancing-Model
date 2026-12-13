@@ -14,23 +14,35 @@ m * cycle = sum of task times + total idle time, and it equals m on a complete
 solution. Ranking states by total idle time is what makes Bounded DP strong
 (Pape 2015); the shipped beam search with this bound reproduces it, each beam
 layer holding states with the same number of stations.
+
+Destruction (iterated greedy) removes a window of consecutive stations:
+first a random station, then stations next to the gap.
+The stations after the gap stay in place and new stations are inserted into
+the gap, so the rebuild fills it with maximal loads of the window's tasks. Every
+partial solution stays feasible: the window's tasks have their predecessors
+before the gap or in it, and their successors in it or after it.
 """
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterable, Iterator
-from typing import Self
+from typing import Self, TextIO
 
 from roar_net_api.operations import (
     SupportsApplyMove,
     SupportsConstructionNeighbourhood,
     SupportsCopySolution,
+    SupportsDestructionNeighbourhood,
     SupportsEmptySolution,
     SupportsLowerBound,
     SupportsLowerBoundIncrement,
     SupportsMoves,
     SupportsObjectiveValue,
+    SupportsRandomMove,
 )
+
+from salbp.instance import Instance
 
 
 class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue):
@@ -40,6 +52,8 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
         station_loads: list[list[int]],
         remaining_preds: list[int],
         ready_tasks: list[int],
+        assigned: list[bool],
+        n_after: int,
         lb: float,
     ) -> None:
         self.problem = problem
@@ -53,6 +67,13 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
         # Unassigned tasks whose predecessors are all assigned
         self.ready_tasks = ready_tasks
 
+        # Whether each task is in a station
+        self.assigned = assigned
+
+        # Number of stations after the gap left by destruction (0 without one):
+        # new stations are inserted before them
+        self.n_after = n_after
+
         self.lb = lb
 
     def __str__(self) -> str:
@@ -64,11 +85,14 @@ class Solution(SupportsCopySolution, SupportsLowerBound, SupportsObjectiveValue)
             [tasks.copy() for tasks in self.station_loads],
             self.remaining_preds.copy(),
             self.ready_tasks.copy(),
+            self.assigned.copy(),
+            self.n_after,
             self.lb,
         )
 
     def objective_value(self) -> int | None:
-        # Tasks are topologically numbered, so no ready task means none is left
+        # Tasks are topologically numbered, so no ready task means none is left:
+        # the smallest unassigned task would have all its predecessors assigned
         if self.ready_tasks:
             return None
         return len(self.station_loads)
@@ -91,22 +115,25 @@ class FillMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Solution
 
     def apply_move(self, solution: Solution) -> Solution:
         problem = solution.problem
-        remaining = solution.remaining_preds
+        remaining, assigned = solution.remaining_preds, solution.assigned
         in_load = set(self.tasks)
         assert self.idle == problem.cycle - sum(problem.times[j] for j in self.tasks)
         assert self.idle >= 0
         unlocked: list[int] = []
         for j in self.tasks:
             # Predecessors are assigned before or earlier in this load
-            assert remaining[j] == 0
+            assert remaining[j] == 0 and not assigned[j]
+            assigned[j] = True
             for s in problem.succ[j]:
                 remaining[s] -= 1
-                if remaining[s] == 0 and s not in in_load:
+                # Tasks after the gap are already assigned
+                if remaining[s] == 0 and s not in in_load and not assigned[s]:
                     unlocked.append(s)
         solution.ready_tasks = [
             j for j in solution.ready_tasks if j not in in_load
         ] + unlocked
-        solution.station_loads.append(list(self.tasks))
+        stations = solution.station_loads
+        stations.insert(len(stations) - solution.n_after, list(self.tasks))
         solution.lb += self.lower_bound_increment(solution)
         return solution
 
@@ -129,12 +156,15 @@ class LoadNeighbourhood(SupportsMoves[Solution, FillMove]):
         # Local copies: the solution is not touched while the generator runs
         remaining = solution.remaining_preds.copy()
         ready = solution.ready_tasks.copy()
-        yield from self._extend(remaining, ready, [], -1, self.problem.cycle)
+        yield from self._extend(
+            remaining, ready, solution.assigned, [], -1, self.problem.cycle
+        )
 
     def _extend(
         self,
         remaining: list[int],
         ready: list[int],
+        assigned: list[bool],
         load: list[int],
         last: int,
         room: int,
@@ -155,10 +185,13 @@ class LoadNeighbourhood(SupportsMoves[Solution, FillMove]):
             unlocked: list[int] = []
             for s in succ[j]:
                 remaining[s] -= 1
-                if remaining[s] == 0:
+                # Tasks after the gap are already assigned
+                if remaining[s] == 0 and not assigned[s]:
                     ready.append(s)
                     unlocked.append(s)
-            yield from self._extend(remaining, ready, load, j, room - times[j])
+            yield from self._extend(
+                remaining, ready, assigned, load, j, room - times[j]
+            )
             for s in unlocked:
                 ready.remove(s)
             for s in succ[j]:
@@ -167,8 +200,57 @@ class LoadNeighbourhood(SupportsMoves[Solution, FillMove]):
             ready.append(j)
 
 
+class RemoveMove(SupportsApplyMove[Solution], SupportsLowerBoundIncrement[Solution]):
+    def __init__(self, station: int) -> None:
+        # Index of the station to remove
+        self.station = station
+
+    def __str__(self) -> str:
+        return f"Remove station {self.station}"
+
+    def lower_bound_increment(self, solution: Solution) -> float:
+        problem = solution.problem
+        tasks = solution.station_loads[self.station]
+        return -(problem.cycle - sum(problem.times[j] for j in tasks)) / problem.cycle
+
+    def apply_move(self, solution: Solution) -> Solution:
+        problem = solution.problem
+        remaining, assigned = solution.remaining_preds, solution.assigned
+        solution.lb += self.lower_bound_increment(solution)
+        stations = solution.station_loads
+        # The stations after the removed one are the stations after the gap
+        solution.n_after = len(stations) - 1 - self.station
+        for j in stations.pop(self.station):
+            assigned[j] = False
+            for s in problem.succ[j]:
+                remaining[s] += 1
+        solution.ready_tasks = [
+            j for j in range(problem.n) if not assigned[j] and remaining[j] == 0
+        ]
+        return solution
+
+
+class RemoveNeighbourhood(SupportsRandomMove[Solution, RemoveMove]):
+    def __init__(self, problem: Problem) -> None:
+        self.problem = problem
+
+    def random_move(self, solution: Solution) -> RemoveMove | None:
+        """A random station of a complete solution, which opens a window, or a
+        random neighbour of the gap, which widens it."""
+        assert self.problem == solution.problem
+        m = len(solution.station_loads)
+        if m == 0:
+            return None
+        if not solution.ready_tasks:
+            return RemoveMove(random.randrange(m))
+        gap = m - solution.n_after
+        sides = [k for k in (gap - 1, gap) if 0 <= k < m]
+        return RemoveMove(random.choice(sides))
+
+
 class Problem(
     SupportsConstructionNeighbourhood[LoadNeighbourhood],
+    SupportsDestructionNeighbourhood[RemoveNeighbourhood],
     SupportsEmptySolution[Solution],
 ):
     def __init__(
@@ -179,11 +261,23 @@ class Problem(
         self.times = times
         self.succ = succ
         self.c_nbhood: LoadNeighbourhood | None = None
+        self.d_nbhood: RemoveNeighbourhood | None = None
 
     def construction_neighbourhood(self) -> LoadNeighbourhood:
         if self.c_nbhood is None:
             self.c_nbhood = LoadNeighbourhood(self)
         return self.c_nbhood
+
+    def destruction_neighbourhood(self) -> RemoveNeighbourhood:
+        if self.d_nbhood is None:
+            self.d_nbhood = RemoveNeighbourhood(self)
+        return self.d_nbhood
+
+    @classmethod
+    def from_textio(cls, f: TextIO) -> Problem:
+        """Read an `.alb` instance (see `Instance.from_textio`)."""
+        instance = Instance.from_textio(f)
+        return cls(instance.cycle, instance.times, instance.succ)
 
     def empty_solution(self) -> Solution:
         remaining_preds = [0] * self.n
@@ -191,4 +285,5 @@ class Problem(
             for j in succs:
                 remaining_preds[j] += 1
         ready = [j for j in range(self.n) if remaining_preds[j] == 0]
-        return Solution(self, [], remaining_preds, ready, sum(self.times) / self.cycle)
+        lb = sum(self.times) / self.cycle
+        return Solution(self, [], remaining_preds, ready, [False] * self.n, 0, lb)

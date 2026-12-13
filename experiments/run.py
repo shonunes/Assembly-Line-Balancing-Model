@@ -8,6 +8,8 @@ Algorithms:
                     (task-by-task construction, --model A) or model B (one
                     maximal station load per move, --model B; greedy is
                     Hoffmann's heuristic, the same result as beam with bw=1)
+    ig              course-provided iterated greedy (hm_solvers) on model B:
+                    destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
                     first_improvement, rls and sa, from a model A beam solution
                     (--init beam --init-bw N) or a random one (--init random)
@@ -35,16 +37,20 @@ from typing import Any
 
 import roar_net_api.algorithms as alg
 
+from salbp import hm_solvers
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
 
 CONSTRUCTION = ("beam", "greedy")
+RUIN_RECREATE = ("ig",)
 LOCAL_SEARCH = ("bi", "fi", "rls", "sa")
 
 
 def config(args: argparse.Namespace) -> str:
     """Label of the configuration (one table row in summarize.py)."""
+    if args.alg == "ig":
+        return f"ig model=B iters={args.iters} frac={args.frac}"
     if args.alg in CONSTRUCTION:
         label = "beam" if args.alg == "beam" else "greedy"
         if args.model == "B":
@@ -77,7 +83,17 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         "config": config(args),
     }
 
-    if args.alg in CONSTRUCTION and args.model == "B":
+    if args.alg == "ig":
+        if args.model != "B":
+            raise ValueError("--alg ig needs --model B (window destruction)")
+        problem_ig = construct_load.Problem(*data)
+        start = time.perf_counter()
+        best = hm_solvers.iterated_greedy(problem_ig, args.iters, args.frac)
+        elapsed = time.perf_counter() - start
+        stations = best.station_loads
+        m = best.objective_value()
+        record.update(model="B", iters=args.iters, frac=args.frac)
+    elif args.alg in CONSTRUCTION and args.model == "B":
         problem_b = construct_load.Problem(*data)
         start = time.perf_counter()
         if args.alg == "greedy":
@@ -145,13 +161,26 @@ def _solve_star(job: tuple[str, argparse.Namespace]) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("instances", nargs="+", help=".alb instance files")
-    parser.add_argument("--alg", choices=[*CONSTRUCTION, *LOCAL_SEARCH], default="beam")
+    parser.add_argument(
+        "--alg",
+        choices=[*CONSTRUCTION, *RUIN_RECREATE, *LOCAL_SEARCH],
+        default="beam",
+    )
     parser.add_argument("--bw", type=int, default=10, help="beam width (beam)")
     parser.add_argument(
         "--model",
         choices=["A", "B"],
         default="A",
         help="model of --alg beam/greedy: A task by task, B station loads",
+    )
+    parser.add_argument(
+        "--iters", type=int, default=100, help="iterated greedy iterations (ig)"
+    )
+    parser.add_argument(
+        "--frac",
+        type=float,
+        default=0.5,
+        help="fraction of the stations destroyed per iteration (ig)",
     )
     parser.add_argument(
         "--init",

@@ -36,12 +36,6 @@ strict = true
 files = ["src", "experiments"]
 
 [[tool.mypy.overrides]]
-# Course-provided module (C. M. Fonseca), kept exactly as provided and untyped;
-# rswor.py, the one the models use, is typed through rswor.pyi instead
-module = ["salbp.hm_solvers"]
-ignore_errors = true
-
-[[tool.mypy.overrides]]
 # only needed by experiments/summarize.py, via `uv run --with openpyxl`
 module = ["openpyxl"]
 ignore_missing_imports = true

@@ -23,7 +23,7 @@ import random
 from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import accumulate
-from typing import Self
+from typing import Self, TextIO
 
 from roar_net_api.operations import (
     SupportsApplyMove,
@@ -36,6 +36,7 @@ from roar_net_api.operations import (
     SupportsRandomSolution,
 )
 
+from salbp.instance import Instance
 from salbp.rswor import sparse_fisher_yates_iter
 
 
@@ -309,6 +310,12 @@ class Problem(
         if self.l_nbhood is None:
             self.l_nbhood = ShiftSwapNeighbourhood(self)
         return self.l_nbhood
+
+    @classmethod
+    def from_textio(cls, f: TextIO) -> Problem:
+        """Read an `.alb` instance (see `Instance.from_textio`)."""
+        instance = Instance.from_textio(f)
+        return cls(instance.cycle, instance.times, instance.succ)
 
     def solution_from_stations(self, stations: Sequence[Sequence[int]]) -> Solution:
         """Solution with the given station loads (assumed feasible, none empty)."""

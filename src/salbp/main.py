@@ -1,15 +1,43 @@
-"""Command-line entry point (`uv run salbp1 <instance.alb>`)."""
+"""Command-line entry point (`uv run salbp1 <instance.alb>`).
+
+Runs one example of each model with the algorithms it targets, checks every
+solution and prints the number of stations found by each:
+
+- model A (task-by-task construction): greedy construction and beam search;
+- model B (station-load construction): greedy construction,
+  beam search, and iterated greedy with window destruction;
+- model C (shift/swap local search, from its own random solution): best and
+  first improvement, randomised local search and simulated annealing.
+"""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import random
 import sys
+import time
+from collections.abc import Sequence
 
 import roar_net_api.algorithms as alg
 
-from salbp.models.construct_task import Problem
-from salbp.validate import feasibility_errors
+from salbp import hm_solvers
+from salbp.instance import Instance
+from salbp.models import construct_load, construct_task, ls_salbp1
+from salbp.validate import InstanceData, feasibility_errors
+
+
+def report(
+    problem: InstanceData,
+    label: str,
+    stations: Sequence[Sequence[int]],
+    start: float,
+) -> None:
+    """Check a solution and print its number of stations and the time taken."""
+    elapsed = time.perf_counter() - start
+    errors = feasibility_errors(problem, stations)
+    assert not errors, (label, errors)
+    print(f"{label}: m = {len(stations)}  ({elapsed:.3f} s)")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -17,24 +45,85 @@ def main(argv: list[str] | None = None) -> None:
         stream=sys.stderr, level="INFO", format="%(levelname)s;%(asctime)s;%(message)s"
     )
 
-    argparser = argparse.ArgumentParser(description="Solve SALBP-1 Instance")
+    argparser = argparse.ArgumentParser(description="Solve a SALBP-1 instance")
+    argparser.add_argument("input_file", help="path to the .alb instance file")
+    argparser.add_argument("--bw", type=int, default=10, help="beam width")
     argparser.add_argument(
-        "input_file", type=str, help="Path to the input instance file"
+        "--iters", type=int, default=100, help="iterated greedy iterations"
     )
-    argparser.add_argument("--bw", type=int, default=1000, help="Beam width")
+    argparser.add_argument(
+        "--frac",
+        type=float,
+        default=0.5,
+        help="fraction of the stations destroyed per iterated greedy iteration",
+    )
+    argparser.add_argument(
+        "--budget", type=float, default=1.0, help="seconds for rls and sa"
+    )
+    argparser.add_argument(
+        "--temp-scale",
+        type=float,
+        default=0.05,
+        help="sa initial temperature as a fraction of cycle**2",
+    )
+    argparser.add_argument("--seed", type=int, default=0, help="random seed")
     args = argparser.parse_args(argv)
 
     with open(args.input_file) as f:
-        problem = Problem.from_textio(f)
+        instance = Instance.from_textio(f)
+    data = (instance.cycle, instance.times, instance.succ)
+    random.seed(args.seed)
+    best: list[list[int]] = []
 
-    solution = problem.empty_solution()
-    print(solution)
+    def keep(stations: list[list[int]]) -> None:
+        nonlocal best
+        if not best or len(stations) < len(best):
+            best = stations
 
-    beam_solution = alg.beam_search(problem, solution, bw=args.bw)
-    errors = feasibility_errors(problem, beam_solution.station_loads)
-    assert not errors, errors
-    print(beam_solution)
-    print(beam_solution.objective_value())
+    problem_a = construct_task.Problem(*data)
+    start = time.perf_counter()
+    greedy_a = alg.greedy_construction(problem_a)
+    report(problem_a, "model A greedy", greedy_a.station_loads, start)
+    keep(greedy_a.station_loads)
+    start = time.perf_counter()
+    beam_a = alg.beam_search(problem_a, bw=args.bw)
+    report(problem_a, f"model A beam bw={args.bw}", beam_a.station_loads, start)
+    keep(beam_a.station_loads)
+
+    problem_b = construct_load.Problem(*data)
+    start = time.perf_counter()
+    greedy_b = alg.greedy_construction(problem_b)
+    report(problem_b, "model B greedy", greedy_b.station_loads, start)
+    keep(greedy_b.station_loads)
+    start = time.perf_counter()
+    beam_b = alg.beam_search(problem_b, bw=args.bw)
+    report(problem_b, f"model B beam bw={args.bw}", beam_b.station_loads, start)
+    keep(beam_b.station_loads)
+    start = time.perf_counter()
+    ig_b = hm_solvers.iterated_greedy(problem_b, args.iters, args.frac)
+    label = f"model B iterated greedy iters={args.iters} frac={args.frac}"
+    report(problem_b, label, ig_b.station_loads, start)
+    keep(ig_b.station_loads)
+
+    problem_c = ls_salbp1.Problem(*data)
+    start_c = problem_c.random_solution()
+    print(f"model C random start: m = {len(start_c.loads)}")
+    for name in ("bi", "fi", "rls", "sa"):
+        solution = start_c.copy_solution()
+        start = time.perf_counter()
+        if name == "bi":
+            solution = alg.best_improvement(problem_c, solution)
+        elif name == "fi":
+            solution = alg.first_improvement(problem_c, solution)
+        elif name == "rls":
+            solution = alg.rls(problem_c, solution, args.budget)
+        else:
+            init_temp = args.temp_scale * instance.cycle**2
+            solution = alg.sa(problem_c, solution, args.budget, init_temp)
+        report(problem_c, f"model C {name}", solution.stations(), start)
+        keep(solution.stations())
+
+    print(f"best: m = {len(best)}, stations (0-based tasks): {best}")
 
 
 if __name__ == "__main__":

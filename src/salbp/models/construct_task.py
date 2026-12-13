@@ -174,6 +174,12 @@ class Problem(
             self.c_nbhood = AppendNeighbourhood(self)
         return self.c_nbhood
 
+    @classmethod
+    def from_textio(cls, f: TextIO) -> Problem:
+        """Read an `.alb` instance (see `Instance.from_textio`)."""
+        instance = Instance.from_textio(f)
+        return cls(instance.cycle, instance.times, instance.succ)
+
     def empty_solution(self) -> Solution:
         remaining_preds = [0] * self.n
         for succs in self.succ:
@@ -182,9 +188,3 @@ class Problem(
         ready = [j for j in range(self.n) if remaining_preds[j] == 0]
         lb = sum(self.times) / self.cycle
         return Solution(self, [], remaining_preds, [], ready, lb)
-
-    @classmethod
-    def from_textio(cls, f: TextIO) -> Problem:
-        """Read an `.alb` instance (see `Instance.from_textio`)."""
-        instance = Instance.from_textio(f)
-        return cls(instance.cycle, instance.times, instance.succ)
