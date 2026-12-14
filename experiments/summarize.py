@@ -8,6 +8,13 @@ dependency:
     uv run --with openpyxl python experiments/summarize.py results/*.jsonl \
         --bounds instances/SALBP_otto/BBR-results-MSJ2014.xlsx
 
+For the Scholl (1993) set, --bounds takes instead the CSV written by
+instances/SALBP_scholl/convert.py from Scholl's `SALBP data sets.xlsx`
+(no openpyxl needed):
+
+    uv run python experiments/summarize.py results/scholl-*.jsonl \
+        --bounds instances/SALBP_scholl/scholl-salome.csv
+
 Columns with --bounds (UB = best known solution, LB = best known lower bound;
 LB == UB when the optimum is proven):
     =Opt        m equals a proven optimum (out of the instances with one)
@@ -16,11 +23,13 @@ LB == UB when the optimum is proven):
     dm avg      stations removed by local search (init_m - m); "-" for
                 constructive configurations
 Without --bounds only LB1 = ceil(sum(t) / c) is used as the reference.
+A configuration whose runs span several sizes n also gets a row "all".
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 from collections import defaultdict
@@ -66,13 +75,40 @@ def read_bbr_bounds(path: Path) -> dict[str, tuple[int, int]]:
     return bounds
 
 
+def read_scholl_bounds(path: Path) -> dict[str, tuple[int, int]]:
+    """Map instance name -> (LB, UB) from the Scholl reference CSV.
+
+    `m_star` is the known optimum from the workbook, used as LB = UB; it is
+    missing only where no optimum is known there (Wee-mag c=47, given as
+    [32,33]), and then LB, UB are SALOME's bounds after 3600 s.
+    """
+    bounds: dict[str, tuple[int, int]] = {}
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            lb, ub = int(row["lb"]), int(row["ub"])
+            if row["m_star"]:
+                m_star = int(row["m_star"])
+                assert lb <= m_star <= ub, (row["file"], lb, m_star, ub)
+                lb = ub = m_star
+            bounds[Path(row["file"]).stem] = (lb, ub)
+    return bounds
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("results", nargs="+", type=Path, help="runner .jsonl files")
-    parser.add_argument("--bounds", type=Path, help="BB&R results workbook (.xlsx)")
+    parser.add_argument(
+        "--bounds",
+        type=Path,
+        help="BB&R results workbook (.xlsx) or Scholl reference CSV (.csv)",
+    )
     args = parser.parse_args()
 
-    bounds = read_bbr_bounds(args.bounds) if args.bounds else {}
+    bounds: dict[str, tuple[int, int]] = {}
+    if args.bounds and args.bounds.suffix == ".csv":
+        bounds = read_scholl_bounds(args.bounds)
+    elif args.bounds:
+        bounds = read_bbr_bounds(args.bounds)
 
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for path in args.results:
@@ -96,33 +132,51 @@ def main() -> None:
         )
         print("|---|---|---|---|---|---|---|---|---|---|")
 
-    for (n, label, python), runs in sorted(groups.items()):
-        times = [r["time_s"] for r in runs]
-        timing = f"{mean(times) * 1000:.1f} ms | {sum(times):.1f} s"
-        if "init_m" in runs[0]:
-            timing = f"{mean(r['init_m'] - r['m'] for r in runs):.3f} | {timing}"
-        else:
-            timing = f"- | {timing}"
-        config = f"| {n} | {label} | {python} | {len(runs)}"
-        if bounds:
-            missing = [r["instance"] for r in runs if r["instance"] not in bounds]
-            assert not missing, f"no reference bounds for {missing[:5]}"
-            ref = [(r["m"], *bounds[r["instance"]]) for r in runs]
-            proven = [m for m, lb, ub in ref if lb == ub]
-            opt = sum(m == lb for m, lb, ub in ref if lb == ub)
-            dev_ub = [m - ub for m, _, ub in ref]
-            dev_lb = [m - lb for m, lb, _ in ref]
-            assert min(dev_lb) >= 0, "a solution beats a lower bound"
-            print(
-                f"{config} | {opt}/{len(proven)} | {sum(d <= 0 for d in dev_ub)} "
-                f"| {sum(d < 0 for d in dev_ub)} | {mean(dev_ub):.3f} "
-                f"| {max(dev_ub)} | {mean(dev_lb):.3f} | {max(dev_lb)} | {timing} |"
-            )
-        else:
-            gap = [r["m"] - math.ceil(r["sum_times"] / r["cycle"]) for r in runs]
-            print(
-                f"{config} | {gap.count(0)} | {mean(gap):.3f} | {max(gap)} | {timing} |"
-            )
+    # One row per (n, config, python), then a row "all" per (config, python)
+    # whose runs span several sizes (e.g. the Scholl set as a whole)
+    rows = sorted(groups.items())
+    totals: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    sizes: dict[tuple[str, str], int] = defaultdict(int)
+    for (n, label, python), runs in rows:
+        totals[(label, python)].extend(runs)
+        sizes[(label, python)] += 1
+    for (n, label, python), runs in rows:
+        print(row(str(n), label, python, runs, bounds))
+    for (label, python), runs in sorted(totals.items()):
+        if sizes[(label, python)] > 1:
+            print(row("all", label, python, runs, bounds))
+
+
+def row(
+    n: str,
+    label: str,
+    python: str,
+    runs: list[dict[str, Any]],
+    bounds: dict[str, tuple[int, int]],
+) -> str:
+    times = [r["time_s"] for r in runs]
+    timing = f"{mean(times) * 1000:.1f} ms | {sum(times):.1f} s"
+    if "init_m" in runs[0]:
+        timing = f"{mean(r['init_m'] - r['m'] for r in runs):.3f} | {timing}"
+    else:
+        timing = f"- | {timing}"
+    config = f"| {n} | {label} | {python} | {len(runs)}"
+    if bounds:
+        missing = [r["instance"] for r in runs if r["instance"] not in bounds]
+        assert not missing, f"no reference bounds for {missing[:5]}"
+        ref = [(r["m"], *bounds[r["instance"]]) for r in runs]
+        proven = [m for m, lb, ub in ref if lb == ub]
+        opt = sum(m == lb for m, lb, ub in ref if lb == ub)
+        dev_ub = [m - ub for m, _, ub in ref]
+        dev_lb = [m - lb for m, lb, _ in ref]
+        assert min(dev_lb) >= 0, "a solution beats a lower bound"
+        return (
+            f"{config} | {opt}/{len(proven)} | {sum(d <= 0 for d in dev_ub)} "
+            f"| {sum(d < 0 for d in dev_ub)} | {mean(dev_ub):.3f} "
+            f"| {max(dev_ub)} | {mean(dev_lb):.3f} | {max(dev_lb)} | {timing} |"
+        )
+    gap = [r["m"] - math.ceil(r["sum_times"] / r["cycle"]) for r in runs]
+    return f"{config} | {gap.count(0)} | {mean(gap):.3f} | {max(gap)} | {timing} |"
 
 
 if __name__ == "__main__":
