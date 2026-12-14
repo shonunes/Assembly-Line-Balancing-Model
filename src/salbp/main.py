@@ -10,7 +10,9 @@ solution and prints the number of stations found by each:
 - model C (shift/swap local search): its random solution and its heuristic
   solution (priority rule {T, LP, 1/5} of Otto & Otto 2014, forward and
   backward), then, from the random one, best and first improvement, randomised
-  local search and simulated annealing.
+  local search, simulated annealing (all on the joint neighbourhood), simulated
+  annealing with shift or swap chosen with probability 1/2 per proposal, and
+  variable neighbourhood descent (shift, then swap).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from collections.abc import Sequence
 import roar_net_api.algorithms as alg
 
 from salbp import rules
-from salbp.algorithms import beam, greedy
+from salbp.algorithms import beam, greedy, sa, vns
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import InstanceData, feasibility_errors
@@ -62,13 +64,13 @@ def main(argv: list[str] | None = None) -> None:
         help="fraction of the stations destroyed per iterated greedy iteration",
     )
     argparser.add_argument(
-        "--budget", type=float, default=1.0, help="seconds for rls and sa"
+        "--budget", type=float, default=1.0, help="seconds for rls, sa and sa-sub"
     )
     argparser.add_argument(
         "--temp-scale",
         type=float,
         default=0.05,
-        help="sa initial temperature as a fraction of cycle**2",
+        help="sa/sa-sub initial temperature as a fraction of cycle**2",
     )
     argparser.add_argument("--seed", type=int, default=0, help="random seed")
     args = argparser.parse_args(argv)
@@ -124,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
     heuristic_c = problem_c.heuristic_solution()
     report(problem_c, "model C heuristic start", heuristic_c.stations(), start)
     keep(heuristic_c.stations())
-    for name in ("bi", "fi", "rls", "sa"):
+    for name in ("bi", "fi", "rls", "sa", "sa-sub", "vnd"):
         solution = start_c.copy_solution()
         start = time.perf_counter()
         if name == "bi":
@@ -133,6 +135,11 @@ def main(argv: list[str] | None = None) -> None:
             solution = alg.first_improvement(problem_c, solution)
         elif name == "rls":
             solution = alg.rls(problem_c, solution, args.budget)
+        elif name == "sa-sub":
+            init_temp = args.temp_scale * instance.cycle**2
+            solution = sa.sa_sub(problem_c, solution, args.budget, init_temp)
+        elif name == "vnd":
+            solution = vns.vns_fi(problem_c, solution)
         else:
             init_temp = args.temp_scale * instance.cycle**2
             solution = alg.sa(problem_c, solution, args.budget, init_temp)

@@ -18,7 +18,14 @@ Algorithms:
     ig              iterated greedy of salbp.algorithms.greedy on model B:
                     destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
-                    first_improvement, rls and sa, from a beam solution of model A
+                    first_improvement, rls and sa on the joint neighbourhood (random
+                    moves uniform over all valid moves, so mostly swaps)
+    sa-sub          model C, salbp.algorithms.sa.sa_sub: the shipped sa, but each
+                    proposal picks shift or swap with probability 1/2 through
+                    sub_neighbourhoods() (the shift/swap mix used before 2026-12-14)
+    vnd             model C, variable neighbourhood descent over the sub-neighbourhoods
+                    shift then swap (salbp.algorithms.vns.vns_fi); same starts as
+                    below. Starts for all of them: from a beam solution of model A
                     or B (--init beam --init-bw N --init-model A|B; model B with
                     bw=1 is Hoffmann's heuristic), a random one (--init random) or
                     model C's heuristic_solution (--init heuristic: priority rule
@@ -49,14 +56,14 @@ from typing import Any
 import roar_net_api.algorithms as alg
 
 from salbp import rules
-from salbp.algorithms import beam, greedy
+from salbp.algorithms import beam, greedy, sa, vns
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
 
 CONSTRUCTION = ("beam", "greedy")
 RUIN_RECREATE = ("ig",)
-LOCAL_SEARCH = ("bi", "fi", "rls", "sa")
+LOCAL_SEARCH = ("bi", "fi", "rls", "sa", "sa-sub", "vnd")
 
 
 def config(args: argparse.Namespace) -> str:
@@ -80,9 +87,9 @@ def config(args: argparse.Namespace) -> str:
     else:
         init = "random"
     label = f"{args.alg} init={init}"
-    if args.alg in ("rls", "sa"):
+    if args.alg in ("rls", "sa", "sa-sub"):
         label += f" budget={args.budget}"
-    if args.alg == "sa":
+    if args.alg in ("sa", "sa-sub"):
         label += f" T={args.temp_scale}"
     return label
 
@@ -191,14 +198,18 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         assert not errors, (path, "initial solution", errors)
 
         start = time.perf_counter()
-        if args.alg == "bi":
+        init_temp = args.temp_scale * instance.cycle**2
+        if args.alg == "vnd":
+            solution = vns.vns_fi(problem, solution)
+        elif args.alg == "sa-sub":
+            solution = sa.sa_sub(problem, solution, args.budget, init_temp)
+        elif args.alg == "bi":
             solution = alg.best_improvement(problem, solution)
         elif args.alg == "fi":
             solution = alg.first_improvement(problem, solution)
         elif args.alg == "rls":
             solution = alg.rls(problem, solution, args.budget)
         else:
-            init_temp = args.temp_scale * instance.cycle**2
             solution = alg.sa(problem, solution, args.budget, init_temp)
         elapsed = time.perf_counter() - start
         stations = solution.stations()
@@ -298,13 +309,16 @@ def main() -> None:
         "and keep the better direction; config label gets 'fb'",
     )
     parser.add_argument(
-        "--budget", type=float, default=1.0, help="seconds per instance (rls, sa)"
+        "--budget",
+        type=float,
+        default=1.0,
+        help="seconds per instance (rls, sa, sa-sub)",
     )
     parser.add_argument(
         "--temp-scale",
         type=float,
         default=0.05,
-        help="sa initial temperature as a fraction of cycle**2",
+        help="sa/sa-sub initial temperature as a fraction of cycle**2",
     )
     parser.add_argument("--seed", type=int, default=0, help="random seed")
     parser.add_argument("--jobs", type=int, default=1, help="parallel processes")
