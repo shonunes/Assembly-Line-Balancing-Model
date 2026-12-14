@@ -11,8 +11,8 @@ solution and prints the number of stations found by each:
   solution (priority rule {T, LP, 1/5} of Otto & Otto 2014, forward and
   backward), then, from the random one, best and first improvement, randomised
   local search, simulated annealing (all on the joint neighbourhood), simulated
-  annealing with shift or swap chosen with probability 1/2 per proposal, and
-  variable neighbourhood descent (shift, then swap).
+  annealing with shift or swap chosen with probability 1/2 per proposal,
+  iterated local search and variable neighbourhood descent (shift, then swap).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from collections.abc import Sequence
 import roar_net_api.algorithms as alg
 
 from salbp import rules
-from salbp.algorithms import beam, greedy, sa, vns
+from salbp.algorithms import beam, greedy, ils, sa, vns
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import InstanceData, feasibility_errors
@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> None:
         help="fraction of the stations destroyed per iterated greedy iteration",
     )
     argparser.add_argument(
-        "--budget", type=float, default=1.0, help="seconds for rls, sa and sa-sub"
+        "--budget", type=float, default=1.0, help="seconds for rls, sa, sa-sub and ils"
     )
     argparser.add_argument(
         "--temp-scale",
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
     heuristic_c = problem_c.heuristic_solution()
     report(problem_c, "model C heuristic start", heuristic_c.stations(), start)
     keep(heuristic_c.stations())
-    for name in ("bi", "fi", "rls", "sa", "sa-sub", "vnd"):
+    for name in ("bi", "fi", "rls", "sa", "sa-sub", "ils", "vnd"):
         solution = start_c.copy_solution()
         start = time.perf_counter()
         if name == "bi":
@@ -138,6 +138,8 @@ def main(argv: list[str] | None = None) -> None:
         elif name == "sa-sub":
             init_temp = args.temp_scale * instance.cycle**2
             solution = sa.sa_sub(problem_c, solution, args.budget, init_temp)
+        elif name == "ils":
+            solution = ils.ils(problem_c, solution, args.budget, problem_c.n)
         elif name == "vnd":
             solution = vns.vns_fi(problem_c, solution)
         else:

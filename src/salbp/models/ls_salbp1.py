@@ -35,6 +35,7 @@ from roar_net_api.operations import (
     SupportsMoves,
     SupportsObjectiveValue,
     SupportsObjectiveValueIncrement,
+    SupportsRandomMove,
     SupportsRandomMovesWithoutReplacement,
     SupportsRandomSolution,
 )
@@ -271,6 +272,7 @@ class _SwapCandidates:
 
 class ShiftNeighbourhood(
     SupportsMoves[Solution, ShiftMove],
+    SupportsRandomMove[Solution, ShiftMove],
     SupportsRandomMovesWithoutReplacement[Solution, ShiftMove],
 ):
     """Shift moves only (a sub-neighbourhood of `ShiftSwapNeighbourhood`)."""
@@ -291,15 +293,15 @@ class ShiftNeighbourhood(
     def random_moves_without_replacement(
         self, solution: Solution
     ) -> Iterator[ShiftMove]:
-        """Every valid shift once, in uniformly random order (candidates that
-        fit in capacity are sampled, invalid ones skipped). Built for this
-        solution state: ask for a new stream after applying a move."""
         assert self.problem == solution.problem
         shifts = _ShiftCandidates(solution)
         for i in sparse_fisher_yates_iter(shifts.size):
             move = shifts.decode(i)
             if move is not None:
                 yield move
+
+    def random_move(self, solution: Solution) -> ShiftMove | None:
+        return next(self.random_moves_without_replacement(solution), None)
 
 
 class SwapNeighbourhood(
@@ -329,7 +331,6 @@ class SwapNeighbourhood(
     def random_moves_without_replacement(
         self, solution: Solution
     ) -> Iterator[SwapMove]:
-        """Every valid swap once, in uniformly random order (as for shifts)."""
         assert self.problem == solution.problem
         swaps = _SwapCandidates(solution)
         for i in sparse_fisher_yates_iter(swaps.size):
@@ -340,6 +341,7 @@ class SwapNeighbourhood(
 
 class ShiftSwapNeighbourhood(
     SupportsMoves[Solution, Move],
+    SupportsRandomMove[Solution, Move],
     SupportsRandomMovesWithoutReplacement[Solution, Move],
 ):
     """Shifts and swaps together; `sub_neighbourhoods()` gives them apart."""
@@ -359,10 +361,6 @@ class ShiftSwapNeighbourhood(
         yield from self.swap.moves(solution)
 
     def random_moves_without_replacement(self, solution: Solution) -> Iterator[Move]:
-        """Every valid move once, in uniformly random order over all valid
-        moves: one sampler over the shift and swap candidates together, invalid
-        candidates skipped (rejection keeps the order uniform over the valid
-        moves)."""
         assert self.problem == solution.problem
         shifts, swaps = _ShiftCandidates(solution), _SwapCandidates(solution)
         n_shifts = shifts.size
@@ -374,6 +372,9 @@ class ShiftSwapNeighbourhood(
                 move = swaps.decode(i - n_shifts)
             if move is not None:
                 yield move
+
+    def random_move(self, solution: Solution) -> Move | None:
+        return next(self.random_moves_without_replacement(solution), None)
 
 
 class Problem(

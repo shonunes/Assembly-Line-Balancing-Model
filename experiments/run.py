@@ -23,6 +23,9 @@ Algorithms:
     sa-sub          model C, salbp.algorithms.sa.sa_sub: the shipped sa, but each
                     proposal picks shift or swap with probability 1/2 through
                     sub_neighbourhoods() (the shift/swap mix used before 2026-12-14)
+    ils             model C, salbp.algorithms.ils.ils: the course's iterated local
+                    search (first improvement, adaptive kick of random moves,
+                    accept if not worse) with a time budget; --kick all|shift
     vnd             model C, variable neighbourhood descent over the sub-neighbourhoods
                     shift then swap (salbp.algorithms.vns.vns_fi); same starts as
                     below. Starts for all of them: from a beam solution of model A
@@ -56,14 +59,14 @@ from typing import Any
 import roar_net_api.algorithms as alg
 
 from salbp import rules
-from salbp.algorithms import beam, greedy, sa, vns
+from salbp.algorithms import beam, greedy, ils, sa, vns
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
 
 CONSTRUCTION = ("beam", "greedy")
 RUIN_RECREATE = ("ig",)
-LOCAL_SEARCH = ("bi", "fi", "rls", "sa", "sa-sub", "vnd")
+LOCAL_SEARCH = ("bi", "fi", "rls", "sa", "sa-sub", "ils", "vnd")
 
 
 def config(args: argparse.Namespace) -> str:
@@ -87,8 +90,10 @@ def config(args: argparse.Namespace) -> str:
     else:
         init = "random"
     label = f"{args.alg} init={init}"
-    if args.alg in ("rls", "sa", "sa-sub"):
+    if args.alg in ("rls", "sa", "sa-sub", "ils"):
         label += f" budget={args.budget}"
+    if args.alg == "ils":
+        label += f" kick={args.kick}"
     if args.alg in ("sa", "sa-sub"):
         label += f" T={args.temp_scale}"
     return label
@@ -203,6 +208,13 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
             solution = vns.vns_fi(problem, solution)
         elif args.alg == "sa-sub":
             solution = sa.sa_sub(problem, solution, args.budget, init_temp)
+        elif args.alg == "ils":
+            # Kicks from all moves (uniform, mostly swaps) or from shifts only
+            shift = problem.local_neighbourhood().shift
+            kicks = shift if args.kick == "shift" else None
+            solution = ils.ils(
+                problem, solution, args.budget, problem.n, perturbation=kicks
+            )
         elif args.alg == "bi":
             solution = alg.best_improvement(problem, solution)
         elif args.alg == "fi":
@@ -312,13 +324,20 @@ def main() -> None:
         "--budget",
         type=float,
         default=1.0,
-        help="seconds per instance (rls, sa, sa-sub)",
+        help="seconds per instance (rls, sa, sa-sub, ils)",
     )
     parser.add_argument(
         "--temp-scale",
         type=float,
         default=0.05,
         help="sa/sa-sub initial temperature as a fraction of cycle**2",
+    )
+    parser.add_argument(
+        "--kick",
+        choices=["all", "shift"],
+        default="all",
+        help="ils perturbation moves: uniform over all moves (mostly swaps) or "
+        "shifts only",
     )
     parser.add_argument("--seed", type=int, default=0, help="random seed")
     parser.add_argument("--jobs", type=int, default=1, help="parallel processes")
