@@ -23,7 +23,7 @@ from collections.abc import Sequence
 
 import roar_net_api.algorithms as alg
 
-from salbp import hm_solvers
+from salbp.algorithms import greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import InstanceData, feasibility_errors
@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> None:
 
     problem_a = construct_task.Problem(*data)
     start = time.perf_counter()
-    greedy_a = alg.greedy_construction(problem_a)
+    greedy_a = greedy.greedy_construction(problem_a)
     report(problem_a, "model A greedy", greedy_a.station_loads, start)
     keep(greedy_a.station_loads)
     start = time.perf_counter()
@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> None:
 
     problem_b = construct_load.Problem(*data)
     start = time.perf_counter()
-    greedy_b = alg.greedy_construction(problem_b)
+    greedy_b = greedy.greedy_construction(problem_b)
     report(problem_b, "model B greedy", greedy_b.station_loads, start)
     keep(greedy_b.station_loads)
     start = time.perf_counter()
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> None:
     report(problem_b, f"model B beam bw={args.bw}", beam_b.station_loads, start)
     keep(beam_b.station_loads)
     start = time.perf_counter()
-    ig_b = hm_solvers.iterated_greedy(problem_b, args.iters, args.frac)
+    ig_b = greedy.iterated_greedy(problem_b, args.iters, args.frac)
     label = f"model B iterated greedy iters={args.iters} frac={args.frac}"
     report(problem_b, label, ig_b.station_loads, start)
     keep(ig_b.station_loads)

@@ -7,11 +7,12 @@ over all runs that use the same file) is kept in FILE as JSON: instance name ->
 m, stations (1-based task numbers, as in the .alb files), config, seed, date.
 
 Algorithms:
-    beam, greedy    shipped beam_search / greedy_construction on model A
+    beam, greedy    shipped beam_search, or salbp.algorithms.greedy
+                    (stops reading moves at a zero increment), on model A
                     (task-by-task construction, --model A) or model B (one
                     maximal station load per move, --model B; greedy is
                     Hoffmann's heuristic, the same result as beam with bw=1)
-    ig              course-provided iterated greedy (hm_solvers) on model B:
+    ig              iterated greedy of salbp.algorithms.greedy on model B:
                     destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
                     first_improvement, rls and sa, from a beam solution of model A
@@ -44,7 +45,7 @@ from typing import Any
 
 import roar_net_api.algorithms as alg
 
-from salbp import hm_solvers
+from salbp.algorithms import greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
@@ -101,7 +102,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
             raise ValueError("--alg ig needs --model B (window destruction)")
         problem_ig = construct_load.Problem(*data)
         start = time.perf_counter()
-        best = hm_solvers.iterated_greedy(problem_ig, args.iters, args.frac)
+        best = greedy.iterated_greedy(problem_ig, args.iters, args.frac)
         elapsed = time.perf_counter() - start
         stations = best.station_loads
         m = best.objective_value()
@@ -110,7 +111,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         problem_b = construct_load.Problem(*data)
         start = time.perf_counter()
         if args.alg == "greedy":
-            built_b = alg.greedy_construction(problem_b)
+            built_b = greedy.greedy_construction(problem_b)
         else:
             built_b = alg.beam_search(problem_b, bw=args.bw)
         elapsed = time.perf_counter() - start
@@ -121,7 +122,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         problem_a = construct_task.Problem(*data)
         start = time.perf_counter()
         if args.alg == "greedy":
-            built_a = alg.greedy_construction(problem_a)
+            built_a = greedy.greedy_construction(problem_a)
         else:
             built_a = alg.beam_search(problem_a, bw=args.bw)
         elapsed = time.perf_counter() - start
@@ -135,7 +136,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
             problem_b = construct_load.Problem(*data)
             if args.init_bw == 1:
                 # Same solution as the beam with bw=1, without its copies
-                start_b = alg.greedy_construction(problem_b)
+                start_b = greedy.greedy_construction(problem_b)
             else:
                 start_b = alg.beam_search(problem_b, bw=args.init_bw)
             solution = problem.solution_from_stations(start_b.station_loads)
