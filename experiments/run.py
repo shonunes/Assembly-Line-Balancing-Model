@@ -15,6 +15,9 @@ Algorithms:
                     Hoffmann's heuristic, the same result as beam with bw=1);
                     --backward (model B, also for its start below): also run on
                     the reversed instance and keep the better direction
+    grasp           shipped grasp on model A for --budget seconds: random
+                    maximal-load constructions (all appends tie, so alpha has no
+                    effect), optionally each improved by model C (--ls fi|vnd)
     ig              iterated greedy of salbp.algorithms.greedy on model B:
                     destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
@@ -52,6 +55,7 @@ import platform
 import random
 import sys
 import time
+from collections.abc import Callable
 from multiprocessing import Pool
 from pathlib import Path
 from typing import Any
@@ -66,11 +70,33 @@ from salbp.validate import feasibility_errors
 
 CONSTRUCTION = ("beam", "greedy")
 RUIN_RECREATE = ("ig",)
+MULTI_START = ("grasp",)
 LOCAL_SEARCH = ("bi", "fi", "rls", "sa", "sa-sub", "ils", "vnd")
+
+
+def model_c_descent(
+    name: str, problem_a: construct_task.Problem
+) -> Callable[[object, construct_task.Solution], construct_task.Solution]:
+    """GRASP's local search on model A solutions: convert to model C, run first
+    improvement or variable neighbourhood descent, convert back."""
+    problem_c = ls_salbp1.Problem(problem_a.cycle, problem_a.times, problem_a.succ)
+
+    # grasp passes its problem (problem_a) first; the closure already has it
+    def improve(_: object, built: construct_task.Solution) -> construct_task.Solution:
+        solution = problem_c.solution_from_stations(built.station_loads)
+        if name == "fi":
+            solution = alg.first_improvement(problem_c, solution)
+        else:
+            solution = vns.vns_fi(problem_c, solution)
+        return problem_a.solution_from_stations(solution.stations())
+
+    return improve
 
 
 def config(args: argparse.Namespace) -> str:
     """Label of the configuration (one table row in summarize.py)."""
+    if args.alg == "grasp":
+        return f"grasp model=A budget={args.budget} ls={args.ls}"
     if args.alg == "ig":
         return f"ig model=B iters={args.iters} frac={args.frac}"
     if args.alg in CONSTRUCTION:
@@ -154,7 +180,20 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
             "--init beam --init-model B"
         )
 
-    if args.alg == "ig":
+    if args.alg == "grasp":
+        if args.model != "A":
+            raise ValueError("--alg grasp runs on model A")
+        problem_a = construct_task.Problem(*data)
+        improve = None if args.ls == "none" else model_c_descent(args.ls, problem_a)
+        start = time.perf_counter()
+        # Every append ties at increment 0, so the candidate list is every
+        # fitting task whatever alpha is: random maximal-load construction
+        built_a = alg.grasp(problem_a, args.budget, local_search=improve)
+        elapsed = time.perf_counter() - start
+        stations = built_a.station_loads
+        m = built_a.objective_value()
+        record["model"] = "A"
+    elif args.alg == "ig":
         if args.model != "B":
             raise ValueError("--alg ig needs --model B (window destruction)")
         problem_ig = construct_load.Problem(*data)
@@ -279,7 +318,7 @@ def main() -> None:
     parser.add_argument("instances", nargs="+", help=".alb instance files")
     parser.add_argument(
         "--alg",
-        choices=[*CONSTRUCTION, *RUIN_RECREATE, *LOCAL_SEARCH],
+        choices=[*CONSTRUCTION, *RUIN_RECREATE, *MULTI_START, *LOCAL_SEARCH],
         default="beam",
     )
     parser.add_argument("--bw", type=int, default=10, help="beam width (beam)")
@@ -324,13 +363,20 @@ def main() -> None:
         "--budget",
         type=float,
         default=1.0,
-        help="seconds per instance (rls, sa, sa-sub, ils)",
+        help="seconds per instance (grasp, rls, sa, sa-sub, ils)",
     )
     parser.add_argument(
         "--temp-scale",
         type=float,
         default=0.05,
         help="sa/sa-sub initial temperature as a fraction of cycle**2",
+    )
+    parser.add_argument(
+        "--ls",
+        choices=["none", "fi", "vnd"],
+        default="none",
+        help="grasp: model C local search after each construction (first "
+        "improvement or variable neighbourhood descent)",
     )
     parser.add_argument(
         "--kick",

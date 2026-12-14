@@ -3,7 +3,8 @@
 Runs one example of each model with the algorithms it targets, checks every
 solution and prints the number of stations found by each:
 
-- model A (task-by-task construction): greedy construction and beam search;
+- model A (task-by-task construction): greedy construction, beam search and
+  GRASP (random maximal-load constructions for --budget seconds);
 - model B (station-load construction): greedy construction, beam search
   forward and backward (on the reversed instance), and iterated greedy with
   window destruction;
@@ -64,7 +65,10 @@ def main(argv: list[str] | None = None) -> None:
         help="fraction of the stations destroyed per iterated greedy iteration",
     )
     argparser.add_argument(
-        "--budget", type=float, default=1.0, help="seconds for rls, sa, sa-sub and ils"
+        "--budget",
+        type=float,
+        default=1.0,
+        help="seconds for grasp, rls, sa, sa-sub and ils",
     )
     argparser.add_argument(
         "--temp-scale",
@@ -95,6 +99,10 @@ def main(argv: list[str] | None = None) -> None:
     beam_a = beam.beam_search(problem_a, bw=args.bw)
     report(problem_a, f"model A beam bw={args.bw}", beam_a.station_loads, start)
     keep(beam_a.station_loads)
+    start = time.perf_counter()
+    grasp_a = alg.grasp(problem_a, args.budget)
+    report(problem_a, "model A grasp", grasp_a.station_loads, start)
+    keep(grasp_a.station_loads)
 
     problem_b = construct_load.Problem(*data)
     start = time.perf_counter()

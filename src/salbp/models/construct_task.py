@@ -2,8 +2,11 @@
 
 A partial solution is a sequence of stations; the last one is open. A move
 either appends a ready task to the open station or opens a new station, which
-closes the previous one. A new station is opened only when no candidate task
-fits in the open one (Scholl & Voss 1996; Otto & Otto 2014).
+closes the previous one. A new station is opened only when no ready task fits
+in the open one: the maximal-load rule (Scholl & Voss 1996; Otto & Otto 2014).
+Every fitting ready task is a candidate, in any order, so the model suits
+single-trajectory constructions (greedy, GRASP: Pape 2015's "Random Search");
+model B is the beam-search model.
 
 Closing a station fixes its idle time, so the lower bound
 
@@ -132,10 +135,11 @@ class AppendNeighbourhood(SupportsMoves[Solution, AppendMove]):
     def moves(self, solution: Solution) -> Iterable[AppendMove]:
         """Ready tasks that fit in the open station, or else a new station.
 
-        Only tasks with a larger index than the last one in the open station
-        are appended, so each station's set of tasks is built once. This
-        respects precedence because tasks are topologically numbered: a task's
-        predecessors in the same station have smaller indices.
+        Every fitting ready task is a move (the maximal-load rule, exactly):
+        a station closes only when nothing fits. Each station's set of tasks
+        can be built in several orders; this neighbourhood is meant for
+        single-trajectory constructions (greedy, GRASP), where that costs
+        nothing, while beam search uses model B.
         """
         assert self.problem == solution.problem
         if not solution.ready_tasks:
@@ -144,11 +148,9 @@ class AppendNeighbourhood(SupportsMoves[Solution, AppendMove]):
             yield AppendMove(OPEN_STATION)
             return
         room = solution.remaining_times[-1]
-        load = solution.station_loads[-1]
-        last = load[-1] if load else -1
         n_moves = 0
         for task in solution.ready_tasks:
-            if task > last and self.problem.times[task] <= room:
+            if self.problem.times[task] <= room:
                 n_moves += 1
                 yield AppendMove(task)
         if n_moves == 0:
@@ -179,6 +181,18 @@ class Problem(
         """Read an `.alb` instance (see `Instance.from_textio`)."""
         instance = Instance.from_textio(f)
         return cls(instance.cycle, instance.times, instance.succ)
+
+    def solution_from_stations(self, stations: list[list[int]]) -> Solution:
+        """The complete solution with these stations, rebuilt move by move
+        (e.g. to return a model C local-search result to GRASP)."""
+        solution = self.empty_solution()
+        for tasks in stations:
+            solution = AppendMove(OPEN_STATION).apply_move(solution)
+            # Index order respects precedence: tasks are topologically numbered
+            for task in sorted(tasks):
+                solution = AppendMove(task).apply_move(solution)
+        assert not solution.ready_tasks
+        return solution
 
     def empty_solution(self) -> Solution:
         remaining_preds = [0] * self.n
