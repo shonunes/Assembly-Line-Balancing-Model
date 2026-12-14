@@ -12,7 +12,9 @@ Algorithms:
                     salbp.algorithms.greedy (stops at a zero increment), on model A
                     (task-by-task construction, --model A) or model B (one
                     maximal station load per move, --model B; greedy is
-                    Hoffmann's heuristic, the same result as beam with bw=1)
+                    Hoffmann's heuristic, the same result as beam with bw=1);
+                    --backward (model B, also for its start below): also run on
+                    the reversed instance and keep the better direction
     ig              iterated greedy of salbp.algorithms.greedy on model B:
                     destroy a window of consecutive stations, rebuild greedily
     bi, fi, rls, sa model C (shift/swap local search), shipped best_improvement,
@@ -46,6 +48,7 @@ from typing import Any
 
 import roar_net_api.algorithms as alg
 
+from salbp import rules
 from salbp.algorithms import beam, greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
@@ -66,10 +69,12 @@ def config(args: argparse.Namespace) -> str:
             label += " model=B"
         if args.alg == "beam":
             label += f" bw={args.bw}"
+        if args.backward:
+            label += " fb"
         return label
     if args.init == "beam":
         model = "B" if args.init_model == "B" else ""
-        init = f"beam{model}{args.init_bw}"
+        init = f"beam{model}{args.init_bw}" + ("fb" if args.backward else "")
     elif args.init == "heuristic":
         init = "heuristic"
     else:
@@ -80,6 +85,36 @@ def config(args: argparse.Namespace) -> str:
     if args.alg == "sa":
         label += f" T={args.temp_scale}"
     return label
+
+
+def model_b_stations(
+    data: tuple[int, tuple[int, ...], tuple[tuple[int, ...], ...]],
+    bw: int | None,
+    backward: bool,
+    record: dict[str, Any],
+) -> list[list[int]]:
+    """Model B's greedy (bw None) or beam of width bw. With `backward`, also on
+    the reversed instance (Scholl & Voss 1996; Bautista & Pereira 2009): the
+    stations of the direction with fewer are kept (forward on ties), and both
+    counts are stored in `record`."""
+
+    cycle, times, succ = data
+
+    def build(
+        times: tuple[int, ...], succ: tuple[tuple[int, ...], ...]
+    ) -> list[list[int]]:
+        problem = construct_load.Problem(cycle, times, succ)
+        if bw is None:
+            return greedy.greedy_construction(problem).station_loads
+        return beam.beam_search(problem, bw=bw).station_loads
+
+    forward = build(times, succ)
+    if not backward:
+        return forward
+    rtimes, rsucc = rules.reverse(times, succ)
+    stations = rules.from_reversed(build(rtimes, rsucc), len(times))
+    record.update(m_forward=len(forward), m_backward=len(stations))
+    return forward if len(forward) <= len(stations) else stations
 
 
 def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
@@ -98,6 +133,15 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         "config": config(args),
     }
 
+    model_b = args.model == "B" if args.alg in CONSTRUCTION else None
+    if args.alg in LOCAL_SEARCH:
+        model_b = args.init == "beam" and args.init_model == "B"
+    if args.backward and not model_b:
+        raise ValueError(
+            "--backward needs model B: --alg greedy|beam --model B, or "
+            "--init beam --init-model B"
+        )
+
     if args.alg == "ig":
         if args.model != "B":
             raise ValueError("--alg ig needs --model B (window destruction)")
@@ -109,15 +153,11 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         m = best.objective_value()
         record.update(model="B", iters=args.iters, frac=args.frac)
     elif args.alg in CONSTRUCTION and args.model == "B":
-        problem_b = construct_load.Problem(*data)
         start = time.perf_counter()
-        if args.alg == "greedy":
-            built_b = greedy.greedy_construction(problem_b)
-        else:
-            built_b = beam.beam_search(problem_b, bw=args.bw)
+        bw = None if args.alg == "greedy" else args.bw
+        stations = model_b_stations(data, bw, args.backward, record)
         elapsed = time.perf_counter() - start
-        stations = built_b.station_loads
-        m = built_b.objective_value()
+        m = len(stations)
         record["model"] = "B"
     elif args.alg in CONSTRUCTION:
         problem_a = construct_task.Problem(*data)
@@ -134,13 +174,10 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         problem = ls_salbp1.Problem(*data)
         start = time.perf_counter()
         if args.init == "beam" and args.init_model == "B":
-            problem_b = construct_load.Problem(*data)
-            if args.init_bw == 1:
-                # Same solution as the beam with bw=1, without its copies
-                start_b = greedy.greedy_construction(problem_b)
-            else:
-                start_b = beam.beam_search(problem_b, bw=args.init_bw)
-            solution = problem.solution_from_stations(start_b.station_loads)
+            # bw=1: the greedy, same solution as the beam without its copies
+            bw = None if args.init_bw == 1 else args.init_bw
+            start_b = model_b_stations(data, bw, args.backward, record)
+            solution = problem.solution_from_stations(start_b)
         elif args.init == "beam":
             start_a = beam.beam_search(construct_task.Problem(*data), bw=args.init_bw)
             solution = problem.solution_from_stations(start_a.station_loads)
@@ -253,6 +290,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--init-bw", type=int, default=1, help="beam width of the start (--init beam)"
+    )
+    parser.add_argument(
+        "--backward",
+        action="store_true",
+        help="model B (greedy, beam or start): also run on the reversed instance "
+        "and keep the better direction; config label gets 'fb'",
     )
     parser.add_argument(
         "--budget", type=float, default=1.0, help="seconds per instance (rls, sa)"

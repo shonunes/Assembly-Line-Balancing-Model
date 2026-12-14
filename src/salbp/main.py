@@ -4,8 +4,9 @@ Runs one example of each model with the algorithms it targets, checks every
 solution and prints the number of stations found by each:
 
 - model A (task-by-task construction): greedy construction and beam search;
-- model B (station-load construction): greedy construction,
-  beam search, and iterated greedy with window destruction;
+- model B (station-load construction): greedy construction, beam search
+  forward and backward (on the reversed instance), and iterated greedy with
+  window destruction;
 - model C (shift/swap local search): its random solution and its heuristic
   solution (priority rule {T, LP, 1/5} of Otto & Otto 2014, forward and
   backward), then, from the random one, best and first improvement, randomised
@@ -23,6 +24,7 @@ from collections.abc import Sequence
 
 import roar_net_api.algorithms as alg
 
+from salbp import rules
 from salbp.algorithms import beam, greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
@@ -101,6 +103,14 @@ def main(argv: list[str] | None = None) -> None:
     beam_b = beam.beam_search(problem_b, bw=args.bw)
     report(problem_b, f"model B beam bw={args.bw}", beam_b.station_loads, start)
     keep(beam_b.station_loads)
+    start = time.perf_counter()
+    rtimes, rsucc = rules.reverse(instance.times, instance.succ)
+    rbeam = beam.beam_search(
+        construct_load.Problem(instance.cycle, rtimes, rsucc), bw=args.bw
+    )
+    backward_b = rules.from_reversed(rbeam.station_loads, len(instance.times))
+    report(problem_b, f"model B beam bw={args.bw} backward", backward_b, start)
+    keep(backward_b)
     start = time.perf_counter()
     ig_b = greedy.iterated_greedy(problem_b, args.iters, args.frac)
     label = f"model B iterated greedy iters={args.iters} frac={args.frac}"

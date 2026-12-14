@@ -19,6 +19,8 @@ recommended by Scholl & Voss (1996) and done by Otto & Otto (2014).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 
 def reverse(
     times: tuple[int, ...], succ: tuple[tuple[int, ...], ...]
@@ -31,6 +33,12 @@ def reverse(
         for j in succs:
             rsucc[n - 1 - j].append(n - 1 - i)
     return tuple(reversed(times)), tuple(tuple(sorted(s)) for s in rsucc)
+
+
+def from_reversed(rstations: Sequence[Sequence[int]], n: int) -> list[list[int]]:
+    """Stations of the original instance from a solution of `reverse()`'s
+    instance: the stations in reverse order, tasks renumbered back."""
+    return [sorted(n - 1 - j for j in tasks) for tasks in reversed(rstations)]
 
 
 def priorities(
@@ -93,6 +101,5 @@ def heuristic_stations(
     forward = build_stations(cycle, times, succ, priorities(cycle, times, succ))
     rtimes, rsucc = reverse(times, succ)
     rstations = build_stations(cycle, rtimes, rsucc, priorities(cycle, rtimes, rsucc))
-    n = len(times)
-    backward = [sorted(n - 1 - j for j in tasks) for tasks in reversed(rstations)]
+    backward = from_reversed(rstations, len(times))
     return forward if len(forward) <= len(backward) else backward
