@@ -23,7 +23,7 @@ from collections.abc import Sequence
 
 import roar_net_api.algorithms as alg
 
-from salbp.algorithms import greedy
+from salbp.algorithms import beam, greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import InstanceData, feasibility_errors
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     report(problem_a, "model A greedy", greedy_a.station_loads, start)
     keep(greedy_a.station_loads)
     start = time.perf_counter()
-    beam_a = alg.beam_search(problem_a, bw=args.bw)
+    beam_a = beam.beam_search(problem_a, bw=args.bw)
     report(problem_a, f"model A beam bw={args.bw}", beam_a.station_loads, start)
     keep(beam_a.station_loads)
 
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     report(problem_b, "model B greedy", greedy_b.station_loads, start)
     keep(greedy_b.station_loads)
     start = time.perf_counter()
-    beam_b = alg.beam_search(problem_b, bw=args.bw)
+    beam_b = beam.beam_search(problem_b, bw=args.bw)
     report(problem_b, f"model B beam bw={args.bw}", beam_b.station_loads, start)
     keep(beam_b.station_loads)
     start = time.perf_counter()

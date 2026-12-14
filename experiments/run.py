@@ -7,8 +7,9 @@ over all runs that use the same file) is kept in FILE as JSON: instance name ->
 m, stations (1-based task numbers, as in the .alb files), config, seed, date.
 
 Algorithms:
-    beam, greedy    shipped beam_search, or salbp.algorithms.greedy
-                    (stops reading moves at a zero increment), on model A
+    beam, greedy    salbp.algorithms.beam (the shipped beam's result, but stops
+                    reading a parent's moves once none can enter the beam) or
+                    salbp.algorithms.greedy (stops at a zero increment), on model A
                     (task-by-task construction, --model A) or model B (one
                     maximal station load per move, --model B; greedy is
                     Hoffmann's heuristic, the same result as beam with bw=1)
@@ -45,7 +46,7 @@ from typing import Any
 
 import roar_net_api.algorithms as alg
 
-from salbp.algorithms import greedy
+from salbp.algorithms import beam, greedy
 from salbp.instance import Instance
 from salbp.models import construct_load, construct_task, ls_salbp1
 from salbp.validate import feasibility_errors
@@ -113,7 +114,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         if args.alg == "greedy":
             built_b = greedy.greedy_construction(problem_b)
         else:
-            built_b = alg.beam_search(problem_b, bw=args.bw)
+            built_b = beam.beam_search(problem_b, bw=args.bw)
         elapsed = time.perf_counter() - start
         stations = built_b.station_loads
         m = built_b.objective_value()
@@ -124,7 +125,7 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
         if args.alg == "greedy":
             built_a = greedy.greedy_construction(problem_a)
         else:
-            built_a = alg.beam_search(problem_a, bw=args.bw)
+            built_a = beam.beam_search(problem_a, bw=args.bw)
         elapsed = time.perf_counter() - start
         stations = built_a.station_loads
         m = built_a.objective_value()
@@ -138,11 +139,11 @@ def solve(path: str, args: argparse.Namespace) -> dict[str, Any]:
                 # Same solution as the beam with bw=1, without its copies
                 start_b = greedy.greedy_construction(problem_b)
             else:
-                start_b = alg.beam_search(problem_b, bw=args.init_bw)
+                start_b = beam.beam_search(problem_b, bw=args.init_bw)
             solution = problem.solution_from_stations(start_b.station_loads)
         elif args.init == "beam":
-            beam = alg.beam_search(construct_task.Problem(*data), bw=args.init_bw)
-            solution = problem.solution_from_stations(beam.station_loads)
+            start_a = beam.beam_search(construct_task.Problem(*data), bw=args.init_bw)
+            solution = problem.solution_from_stations(start_a.station_loads)
         elif args.init == "heuristic":
             solution = problem.heuristic_solution()
         else:
