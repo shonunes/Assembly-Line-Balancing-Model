@@ -1,37 +1,4 @@
-"""Model B: station-load construction (Bounded Dynamic Programming as beam search).
-
-A partial solution is a sequence of closed stations. A move fills the next
-station with one maximal load: a set of tasks that fits in the cycle time,
-respects precedence, and leaves no other available task that still fits
-(Bautista & Pereira 2009; Hoffmann's heuristic builds stations the same way).
-
-Every move closes a station, so the lower bound
-
-    lb = (sum of task times + idle time of the stations so far) / cycle
-
-rises by the station's idle time / cycle at every step. It is valid because
-m * cycle = sum of task times + total idle time, and it equals m on a complete
-solution. Ranking states by total idle time is what makes Bounded DP strong
-(Pape 2015); the shipped beam search with this bound reproduces it, each beam
-layer holding states with the same number of stations.
-
-Duplicate states are removed inside `moves()`.
-Different station splits can assign the same set of tasks with the
-same number of stations; such states have the same future and the same lower
-bound, so keeping more than one wastes beam slots (Bautista & Pereira 2009 and
-Pape 2015 remove them at every stage). The beam reads the moves of every parent
-of a layer before it applies any of them, so the neighbourhood keeps, until the
-next move is applied, the set of child states it has already yielded, and skips
-moves that lead to one produced by another parent. Solvers that apply a move
-between calls (greedy, iterated greedy) therefore see every move.
-
-Destruction (iterated greedy) removes a window of consecutive stations:
-first a random station, then stations next to the gap.
-The stations after the gap stay in place and new stations are inserted into
-the gap, so the rebuild fills it with maximal loads of the window's tasks. Every
-partial solution stays feasible: the window's tasks have their predecessors
-before the gap or in it, and their successors in it or after it.
-"""
+"""Model B: station-load construction"""
 
 from __future__ import annotations
 

@@ -1,26 +1,8 @@
-"""Greedy construction and iterated greedy that stop at a zero increment.
-
-Both read the moves of a construction neighbourhood and apply the one with the
-smallest lower-bound increment, the first one read on ties. They stop reading
-as soon as a move has a zero increment, since none can beat it. This is the
-only difference from the solvers they replace:
-
-- the shipped `roar_net_api.algorithms.greedy_construction` stops only when a
-  zero increment improves on the best so far, so a zero-increment *first*
-  move makes it read every remaining move;
-- the course-provided `iterated_greedy` (C. M. Fonseca) breaks ties at
-  random, so it always reads every move.
-
-With model B, reading every move means enumerating every maximal load of a
-station: millions on some Scholl (1993) instances (BARTHOLD), against a few
-when the scan stops at the first zero-idle load. The greedy picks the same
-move as the shipped one, so it is still Hoffmann's heuristic on model B. The
-iterated greedy has no random tie-breaking: its variety comes from the random
-destruction only.
-"""
+"""Greedy construction and iterated greedy that stop at a zero increment."""
 
 from __future__ import annotations
 
+import random
 from typing import Protocol, TypeVar
 
 from roar_net_api.operations import (
@@ -72,19 +54,28 @@ class _RuinProblem(
 
 
 def _greedy_steps(
-    neigh: _Construction[_TSolution], solution: _TSolution
+    neigh: _Construction[_TSolution], solution: _TSolution, random_ties: bool
 ) -> tuple[_TSolution, int]:
-    """Apply greedy moves until there are none; return the solution and steps."""
+    """Apply greedy moves until there are none; return the solution and steps.
+    Ties go to the first move read, or to a uniformly random one of the tied
+    moves read (reservoir sampling) if `random_ties`."""
     steps = 0
     while True:
         best_move: _Move[_TSolution] | None = None
         best_incr: float = 0.0
+        n_best = 0
         for move in neigh.moves(solution):
             incr = move.lower_bound_increment(solution)
-            if incr is not None and (best_move is None or incr < best_incr):
-                best_move, best_incr = move, incr
+            if incr is None:
+                continue
+            if best_move is None or incr < best_incr:
+                best_move, best_incr, n_best = move, incr, 1
                 if incr == 0:
                     break
+            elif random_ties and incr == best_incr:
+                n_best += 1
+                if random.random() < 1 / n_best:
+                    best_move = move
         if best_move is None:
             return solution, steps
         solution = best_move.apply_move(solution)
@@ -94,7 +85,7 @@ def _greedy_steps(
 def greedy_construction(problem: _Problem[_TSolution]) -> _TSolution:
     """Greedy construction from the empty solution."""
     solution, _ = _greedy_steps(
-        problem.construction_neighbourhood(), problem.empty_solution()
+        problem.construction_neighbourhood(), problem.empty_solution(), False
     )
     return solution
 
@@ -104,10 +95,11 @@ def iterated_greedy(
 ) -> _TCopySolution:
     """Iterated greedy as in the course-provided solver: `n` iterations of
     random destruction (`frac` of the construction steps) and greedy
-    reconstruction, keeping a solution unless it is worse than the best."""
+    reconstruction with random tie-breaking, keeping a solution unless it is
+    worse than the best. The initial solution is the deterministic greedy."""
     construction = problem.construction_neighbourhood()
     destruction = problem.destruction_neighbourhood()
-    solution, size = _greedy_steps(construction, problem.empty_solution())
+    solution, size = _greedy_steps(construction, problem.empty_solution(), False)
     best = solution.copy_solution()
     best_value = solution.objective_value()
     assert best_value is not None
@@ -119,7 +111,7 @@ def iterated_greedy(
                 break
             solution = ruin.apply_move(solution)
             steps += 1
-        solution, rebuilt = _greedy_steps(construction, solution)
+        solution, rebuilt = _greedy_steps(construction, solution, True)
         size += rebuilt - steps
         value = solution.objective_value()
         assert value is not None

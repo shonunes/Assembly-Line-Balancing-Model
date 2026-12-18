@@ -1,23 +1,4 @@
-"""Model C: local search on complete SALBP-1 solutions with shift and swap moves.
-
-A solution assigns every task to a station; stations are numbered 0..m-1 and
-none is empty. Based on Scholl & Voss 1996, Pape 2015:
-
-- shift: move one task to another station within its precedence range;
-- swap: exchange two tasks of different stations that are not directly related.
-
-`ShiftSwapNeighbourhood` (the local neighbourhood) holds both.
-
-The number of stations m is a plateau (it only drops when a station becomes
-empty), so the objective is a surrogate that keeps m first and then rewards
-uneven, well-filled stations, in the spirit of Falkenauer's grouping fitness:
-
-    f = m * K - sum_k load_k**2,   K = cycle * sum(times) + 1.
-
-Since sum_k load_k**2 <= cycle * sum(times) < K, f orders solutions by m first.
-It is an integer, so increments are exact and improving searches cannot cycle on
-rounding errors.
-"""
+"""Model C: local search on complete SALBP-1 solutions with shift and swap moves."""
 
 from __future__ import annotations
 

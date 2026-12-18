@@ -1,21 +1,4 @@
-"""Model A: task-by-task, station-oriented construction.
-
-A partial solution is a sequence of stations; the last one is open. A move
-either appends a ready task to the open station or opens a new station, which
-closes the previous one. A new station is opened only when no ready task fits
-in the open one: the maximal-load rule (Scholl & Voss 1996; Otto & Otto 2014).
-Every fitting ready task is a candidate, in any order, so the model suits
-single-trajectory constructions (greedy, GRASP: Pape 2015's "Random Search");
-model B is the beam-search model.
-
-Closing a station fixes its idle time, so the lower bound
-
-    lb = (sum of task times + idle time of the closed stations) / cycle
-
-rises by the closed station's idle time / cycle when a station is opened, and
-does not change when a task is appended. It is valid because m * cycle = sum
-of task times + total idle time.
-"""
+"""Model A: task-by-task, station-oriented construction"""
 
 from __future__ import annotations
 
